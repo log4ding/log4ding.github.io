@@ -1,0 +1,18 @@
+# A07: 클러스터 안에서 api Service로 CPU 부하 요청을 보내는 Pod
+# 관찰 후 삭제합니다: kubectl -n advanced-study delete pod load-generator
+apiVersion: v1
+kind: Pod
+metadata:
+  name: load-generator
+  namespace: advanced-study
+spec:
+  restartPolicy: Never
+  containers:
+    - name: load
+      image: fe-advanced:v1
+      imagePullPolicy: IfNotPresent
+      # 50ms마다 100ms짜리 CPU 작업을 요청합니다. 응답을 기다리지 않으므로 Pod가 늘어나도 부하는 유지됩니다.
+      command: ["node", "-e", "let ok=0,fail=0;setInterval(()=>fetch('http://api/api/cpu?ms=100').then(r=>r.ok?ok++:fail++).catch(()=>fail++),50);setInterval(()=>console.log(JSON.stringify({ok,fail})),5000)"]
+      resources:
+        requests: {cpu: 50m, memory: 64Mi}
+        limits: {cpu: 250m, memory: 128Mi}

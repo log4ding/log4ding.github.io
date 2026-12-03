@@ -5,7 +5,7 @@ import path from 'node:path';
 import {initialTraffic,advanceTraffic,localityStep} from '../k8s/traffic-animation.js';
 import {createStudyApp} from '../k8s/labs/advanced/server.mjs';
 const chapters=JSON.parse(await readFile(new URL('../k8s/catalog.json',import.meta.url),'utf8'));
-assert.equal(chapters.length,16);
+assert.equal(chapters.length,17);
 let assignments=0;
 for(const c of chapters)for(const s of c.slides){
  if(s.file)await access(new URL('../k8s/labs/'+s.file,import.meta.url));
@@ -37,7 +37,9 @@ try{
  assert.equal((await fetch(base+'/livez')).status,200);
  await rm(path.join(dir,'not-ready'));
  const response=await fetch(base+'/users',{headers:{'X-Study-Id':'test-01'}});assert.equal((await response.json()).study_id,'test-01');
+ const cpu=await (await fetch(base+'/api/cpu?ms=20')).json();assert.equal(cpu.busy_ms,20);
+ assert.equal((await (await fetch(base+'/api/cpu?ms=99999')).json()).busy_ms,500);
  const slow=fetch(base+'/api/slow');await started;const closed=app.shutdown();
  assert.equal((await slow).status,200);await closed;assert.ok(logs.some(l=>l.event==='drained'));
 }finally{await app.shutdown();await rm(dir,{recursive:true,force:true});}
-console.log('Verified catalog, assignments, traffic failure/retry accounting, HTTP readiness and graceful drain');
+console.log('Verified catalog, assignments, traffic failure/retry accounting, HTTP readiness, CPU load endpoint and graceful drain');

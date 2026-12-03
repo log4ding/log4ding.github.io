@@ -1561,7 +1561,7 @@
     "id": "09",
     "short": "Rollout · 배포 전략",
     "title": "새 버전을 안전하게 전달하기",
-    "description": "롤링 업데이트·블루-그린·카나리를 그림으로 비교합니다.",
+    "description": "롤링 업데이트·블루-그린·카나리를 그림으로 비교하고, 배포 중 FE 버전이 섞이는 문제를 다룹니다.",
     "type": "개념 + 실습",
     "sources": [
       [
@@ -1579,6 +1579,10 @@
       [
         "Canary",
         "https://argo-rollouts.readthedocs.io/en/stable/features/canary/"
+      ],
+      [
+        "MDN Cache-Control",
+        "https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Cache-Control"
       ]
     ],
     "slides": [
@@ -1671,6 +1675,97 @@
         ]
       },
       {
+        "title": "FE에서 먼저 터지는 문제: 두 버전이 섞입니다",
+        "lead": "배포 중에는 v1 HTML을 받은 브라우저가 v2 Pod에 JS 청크를 요청할 수 있습니다.",
+        "flow": [
+          "v1 Pod: index.html",
+          "브라우저: app.3f2a.js 참조",
+          "Rolling·Canary 진행",
+          "v2 Pod: Settings.a1b2.js 없음",
+          "404 · ChunkLoadError"
+        ],
+        "notes": [
+          "Vite·webpack 빌드는 파일 내용으로 해시를 만들어 /assets/Settings.a1b2.js 같은 이름을 붙입니다. 새 버전을 빌드하면 바뀐 파일의 해시가 달라지고, 각 Pod 이미지에는 자기 버전의 파일만 들어 있습니다.",
+          "사용자가 v1 화면을 연 상태에서 다른 페이지로 이동하면 lazy import가 v1 해시의 청크를 요청합니다. 그 요청이 이미 교체된 v2 Pod로 가면 404가 나고, 화면이 하얗게 멈추거나 Failed to fetch dynamically imported module 오류가 납니다. 반대로 v2 HTML을 받은 뒤 v1 Pod로 가도 같은 일이 생깁니다.",
+          "Service와 Gateway는 요청마다 대상을 고릅니다. 8주차의 90:10 가중치도 ‘사용자’가 아니라 ‘요청’ 단위로 나눕니다. 그래서 Canary에서는 한 사용자의 HTML과 청크 요청이 서로 다른 버전으로 가는 일이 더 자주 생깁니다. maxUnavailable: 0이나 Readiness는 처리 용량을 지키는 설정이지, 버전을 맞춰 주는 설정이 아닙니다."
+        ],
+        "callout": "Pod가 모두 Ready이고 오류율 지표가 낮아도, 배포 시간 동안 일부 사용자 화면만 깨질 수 있습니다."
+      },
+      {
+        "title": "캐시 규칙: HTML은 매번 확인, 해시 파일은 오래",
+        "lead": "이름이 바뀌지 않는 파일과 내용이 바뀌면 이름도 바뀌는 파일은 캐시 정책이 달라야 합니다.",
+        "table": {
+          "headers": [
+            "경로",
+            "Cache-Control 예",
+            "이유"
+          ],
+          "rows": [
+            [
+              "/index.html, SPA fallback",
+              "no-cache",
+              "매 요청마다 서버에 최신 여부를 확인. 오래된 HTML이 사라진 청크를 계속 가리키지 않게 함"
+            ],
+            [
+              "/assets/*.{hash}.js·css",
+              "public, max-age=31536000, immutable",
+              "내용이 바뀌면 이름이 바뀌므로 같은 이름은 영원히 같은 내용"
+            ],
+            [
+              "/favicon.ico, /robots.txt 등 해시 없는 파일",
+              "짧은 max-age 또는 no-cache",
+              "이름이 그대로라 오래 캐시하면 교체가 늦어짐"
+            ]
+          ]
+        },
+        "code": "# nginx 예: 이미지 안의 정적 서버 설정\nlocation = /index.html {\n  add_header Cache-Control \"no-cache\";\n}\nlocation /assets/ {\n  add_header Cache-Control \"public, max-age=31536000, immutable\";\n  try_files $uri =404;   # 없는 청크를 index.html로 바꾸지 않기\n}\nlocation / {\n  try_files $uri /index.html;   # SPA 경로만 fallback\n}",
+        "notes": [
+          "no-cache는 ‘저장하지 말라’가 아니라 ‘쓰기 전에 서버에 확인하라’는 뜻입니다. 저장 자체를 막는 값은 no-store입니다. ETag나 Last-Modified가 있으면 바뀌지 않은 HTML은 304로 가볍게 응답합니다.",
+          "/assets/ 아래에서 없는 파일까지 index.html로 fallback하면, 사라진 청크 요청에 HTML이 200으로 돌아가 MIME type 오류처럼 원인을 알기 어려운 에러가 납니다. 6주차의 SPA fallback 주의점과 같은 이야기입니다.",
+          "앞단에 CDN이 있다면 CDN의 캐시 규칙도 같은 기준으로 맞춥니다. CDN이 index.html을 길게 캐시하면 Pod를 모두 교체한 뒤에도 사용자에게 이전 HTML이 계속 나갈 수 있습니다."
+        ],
+        "sources": [
+          [
+            "MDN Cache-Control",
+            "https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Cache-Control"
+          ],
+          [
+            "Vite 빌드 · 프리로드 오류",
+            "https://vite.dev/guide/build#load-error-handling"
+          ]
+        ]
+      },
+      {
+        "title": "해결: 이전 버전의 정적 파일을 남겨 둡니다",
+        "lead": "배포가 끝날 때까지, 그리고 그 뒤로도 한동안 v1·v2 청크를 모두 응답할 수 있어야 합니다.",
+        "cards": [
+          [
+            "정적 파일을 분리 배포",
+            "빌드한 assets를 오브젝트 스토리지·CDN에 버전별로 누적 업로드. Pod는 HTML·SSR만 담당. 오래된 파일은 며칠 뒤 정리."
+          ],
+          [
+            "이미지에 이전 assets 포함",
+            "작은 규모라면 빌드 시 직전 버전의 /assets를 함께 넣어 두 버전 청크를 모두 서빙."
+          ],
+          [
+            "클라이언트 복구는 보조책",
+            "청크 로드 실패 시 한 번만 새로고침. 무한 새로고침 방지 표시 필요. 근본 해결은 아님."
+          ]
+        ],
+        "notes": [
+          "Sticky session(같은 사용자를 같은 Pod로 보내기)은 Pod가 교체되면 끊기므로 근본 해결이 되지 않습니다. 버전 고정 쿠키·헤더로 라우팅하는 방법도 있지만 Gateway 설정과 운영 부담이 늘어납니다.",
+          "같은 문제가 API에도 있습니다. v2 FE가 아직 v1인 API를 호출하거나, v1 FE가 v2 API를 호출할 수 있습니다. API 필드는 먼저 추가하고(호환 유지) FE를 바꾼 뒤 이전 필드를 나중에 지우는 순서로 배포합니다.",
+          "Vite는 프리로드 실패 시 vite:preloadError 이벤트를 발생시킵니다. 이 이벤트에서 한 번만 location.reload()를 하도록 처리하는 예가 공식 문서에 있습니다. sessionStorage 등에 시도 여부를 기록해 무한 새로고침을 막습니다."
+        ]
+      },
+      {
+        "title": "maxUnavailable: 0이면 청크 404는 생기지 않나요?",
+        "lead": "먼저 자신의 말로 답하고, 해설을 열어 비교해 보세요.",
+        "kind": "CHECK YOUR UNDERSTANDING",
+        "answer": "아닙니다. maxUnavailable: 0은 배포 중 Ready Pod 수가 줄지 않게 하는 용량 설정입니다. 어느 요청이 어느 버전 Pod로 가는지는 바꾸지 않으므로, v1 HTML을 받은 브라우저의 청크 요청이 v2 Pod로 가면 여전히 404가 납니다. 이전 버전 정적 파일을 계속 응답할 수 있게 만들고, HTML은 no-cache로 두어야 합니다.",
+        "notes": []
+      },
+      {
         "title": "준비된 Pod만 요청을 받아야 합니다",
         "lead": "Probe마다 실패했을 때의 동작이 다릅니다.",
         "cards": [
@@ -1719,12 +1814,20 @@
     "id": "10",
     "short": "종합 실습 · Argo CD",
     "title": "연결하고, 진단하고, 설명하기",
-    "description": "전체 흐름을 완성하고 Git 기반 배포를 맛봅니다.",
+    "description": "전체 흐름을 완성하고, 레지스트리·Kustomize·Git 기반 배포의 연결을 이해합니다.",
     "type": "개념 + 실습",
     "sources": [
       [
         "Pod 디버깅",
         "https://kubernetes.io/docs/tasks/debug/debug-application/debug-pods/"
+      ],
+      [
+        "이미지",
+        "https://kubernetes.io/docs/concepts/containers/images/"
+      ],
+      [
+        "Kustomize",
+        "https://kubernetes.io/docs/tasks/manage-kubernetes-objects/kustomization/"
       ],
       [
         "Argo CD",
@@ -1748,7 +1851,7 @@
         ],
         "notes": [
           "앞선 실습의 study Namespace와 Envoy Gateway가 준비된 상태에서 진행합니다. 순서는 Deployment·Service 복원 → Gateway/HTTPRoute 확인 → 프록시 포트 포워딩 → 화면/API 확인입니다.",
-          "실습 50분·장애 진단 30분·발표 20분·Argo CD 소개 20분의 예시 진행안입니다. 팀마다 한 사람이 설명하고 다른 사람이 명령 결과로 검증해 보세요."
+          "실습 50분·장애 진단 30분·발표 20분·이미지·환경별 매니페스트·Argo CD 소개 40분의 예시 진행안입니다. 팀마다 한 사람이 설명하고 다른 사람이 명령 결과로 검증해 보세요."
         ]
       },
       {
@@ -1797,6 +1900,122 @@
         ]
       },
       {
+        "title": "실제 운영에서 이미지는 레지스트리에서 가져옵니다",
+        "lead": "지금까지는 minikube image load로 이미지를 직접 넣었습니다. 운영 Node는 레지스트리에서 pull합니다.",
+        "table": {
+          "headers": [
+            "",
+            "학습 환경",
+            "운영 환경"
+          ],
+          "rows": [
+            [
+              "이미지 전달",
+              "docker build 후 minikube image load",
+              "CI가 build 후 레지스트리에 push, Node가 pull"
+            ],
+            [
+              "이미지 이름",
+              "fe-study:v1",
+              "registry.example.com/team/fe-study:1.4.2"
+            ],
+            [
+              "imagePullPolicy",
+              "IfNotPresent: 로컬에 있으면 그대로",
+              "고유 태그라면 IfNotPresent로 충분"
+            ],
+            [
+              "인증",
+              "필요 없음",
+              "비공개 레지스트리는 imagePullSecrets 또는 Node·ServiceAccount 권한"
+            ]
+          ]
+        },
+        "cards": [
+          [
+            "latest·덮어쓰기 태그",
+            "같은 이름이 다른 내용을 가리킴. Node 캐시·재시작 시점에 따라 Pod마다 다른 버전이 실행될 수 있음."
+          ],
+          [
+            "고유 태그",
+            "1.4.2나 Git 커밋 SHA처럼 한 번 쓰면 다시 쓰지 않는 태그. 어떤 코드가 실행 중인지 추적 가능."
+          ],
+          [
+            "digest",
+            "image@sha256:… 은 내용 자체를 가리킴. 태그가 바뀌어도 같은 이미지를 보장."
+          ]
+        ],
+        "code": "# 참고용: 실제 레지스트리 주소와 권한이 있어야 실행됩니다\ndocker build -t registry.example.com/team/fe-study:1.4.2 .\ndocker push registry.example.com/team/fe-study:1.4.2\n\n# Deployment에서\nimage: registry.example.com/team/fe-study:1.4.2\n# 또는 내용 고정\nimage: registry.example.com/team/fe-study@sha256:<digest>",
+        "notes": [
+          "10주차 오류 표의 ImagePullBackOff는 운영에서는 대부분 이 단계에서 생깁니다. 이름·태그 오타, 레지스트리 인증 누락, Node에서 레지스트리로 가는 네트워크 차단을 차례로 확인합니다. describe pod의 Events에 pull 실패 메시지가 그대로 나옵니다.",
+          "Secret 기반 imagePullSecrets는 docker-registry 타입 Secret을 만들어 Pod나 ServiceAccount에 연결합니다. 클라우드에서는 Node나 워크로드의 클라우드 권한으로 인증하는 방식을 더 많이 씁니다. 이 과정에서는 실제 레지스트리 인증 정보를 만들지 않습니다.",
+          "FE 정적 빌드는 환경 변수가 빌드 시점에 이미지에 들어갑니다(4주차). 같은 이미지를 dev·prod에 함께 쓰려면 런타임 설정(ConfigMap → 서버가 주입)으로 바꾸거나, 환경별 이미지를 따로 빌드하고 태그로 구분합니다."
+        ],
+        "sources": [
+          [
+            "이미지",
+            "https://kubernetes.io/docs/concepts/containers/images/"
+          ],
+          [
+            "비공개 레지스트리에서 pull",
+            "https://kubernetes.io/docs/tasks/configure-pod-container/pull-image-private-registry/"
+          ]
+        ]
+      },
+      {
+        "title": "환경마다 다른 값: Kustomize와 Helm",
+        "lead": "dev·prod마다 YAML을 복사하면 금방 어긋납니다. 공통 부분과 다른 부분을 나눠 관리합니다.",
+        "table": {
+          "headers": [
+            "",
+            "Kustomize",
+            "Helm"
+          ],
+          "rows": [
+            [
+              "방식",
+              "base YAML에 overlay로 덮어쓰기(패치)",
+              "템플릿에 values를 넣어 YAML 생성"
+            ],
+            [
+              "설치",
+              "kubectl에 내장(kubectl kustomize, apply -k)",
+              "helm CLI 별도 설치"
+            ],
+            [
+              "어울리는 곳",
+              "우리 팀 앱의 환경별 차이",
+              "외부 도구 설치·배포 패키지 공유 (7주차 Envoy Gateway)"
+            ],
+            [
+              "Argo CD",
+              "둘 다 그대로 지원",
+              "둘 다 그대로 지원"
+            ]
+          ]
+        },
+        "kind": "LAB",
+        "code": "# k8s/labs/kustomize 폴더에서 실행 (클러스터에 적용하지 않고 결과만 출력)\nkubectl kustomize overlays/dev\nkubectl kustomize overlays/prod\ndiff <(kubectl kustomize overlays/dev) <(kubectl kustomize overlays/prod)",
+        "file": "kustomize/overlays/prod/kustomization.yaml",
+        "notes": [
+          "base에는 Namespace·이미지 태그·replicas처럼 환경마다 다른 값을 빼고 공통 Deployment·Service만 둡니다. overlays/dev와 overlays/prod는 같은 base를 가리키면서 Namespace, 이미지 태그, replicas, 환경 변수, 메모리 limit만 다르게 지정합니다.",
+          "저장소의 k8s/labs/kustomize 폴더에 base와 두 overlay가 모두 들어 있습니다. 다운로드 링크는 prod overlay 파일이며, base 폴더가 함께 있어야 렌더링됩니다. Windows PowerShell에서는 diff 대신 두 결과를 파일로 저장해 비교합니다.",
+          "같은 일을 Helm으로 하면 values-dev.yaml·values-prod.yaml을 두고 템플릿에 값을 넣습니다. 이미 만들어진 공개 차트를 설치할 때는 Helm, 우리 앱 YAML을 그대로 두고 차이만 관리할 때는 Kustomize가 시작하기 쉽습니다."
+        ],
+        "expected": "두 결과의 차이가 namespace, replicas(1↔3), image 태그(v1↔v2), APP_VERSION 값, memory limit(128Mi↔256Mi)로만 나옵니다.",
+        "trouble": "error: accumulating resources라면 현재 폴더가 k8s/labs/kustomize인지, base 폴더가 함께 있는지 확인합니다. kubectl 버전이 아주 오래되었다면 replicas 필드를 지원하지 않을 수 있습니다.",
+        "sources": [
+          [
+            "Kustomize로 관리하기",
+            "https://kubernetes.io/docs/tasks/manage-kubernetes-objects/kustomization/"
+          ],
+          [
+            "Helm",
+            "https://helm.sh/docs/intro/using_helm/"
+          ]
+        ]
+      },
+      {
         "title": "Argo CD는 무엇을 배포할까요?",
         "lead": "Git에 선언한 Kubernetes 상태와 실제 클러스터 상태를 비교하고 맞추는 도구입니다.",
         "kind": "CONCEPT ONLY · 15 MIN",
@@ -1835,10 +2054,45 @@
         ]
       },
       {
+        "title": "이미지 태그 한 줄이 배포가 되기까지",
+        "lead": "CI는 이미지를 만들고 Git의 태그를 바꿉니다. Argo CD는 바뀐 Git을 클러스터에 맞춥니다.",
+        "kind": "CONCEPT ONLY · 10 MIN",
+        "flow": [
+          "앱 저장소: 코드 push",
+          "CI: 테스트·이미지 build",
+          "레지스트리: :<커밋 SHA> push",
+          "설정 저장소: overlays/prod 태그 변경",
+          "Argo CD: Sync → Rollout"
+        ],
+        "code": "# CI 마지막 단계 예 (GitHub Actions 등의 스크립트 부분)\ncd deploy/overlays/prod\nkustomize edit set image fe-study=registry.example.com/team/fe-study:${GIT_SHA}\ngit commit -am \"deploy fe-study ${GIT_SHA}\"\ngit push",
+        "notes": [
+          "앱 코드 저장소와 배포 설정 저장소를 나누는 경우가 많습니다. 설정 저장소의 커밋 기록이 곧 ‘언제 어떤 버전을 배포했는가’의 기록이 되고, 되돌릴 때도 Git revert로 이전 태그를 복원합니다. 클러스터에서 kubectl set image로 직접 바꾸면 Argo CD가 Git 상태로 다시 되돌릴 수 있습니다.",
+          "CI가 태그를 직접 커밋하는 대신 Argo CD Image Updater처럼 레지스트리의 새 태그를 감지하는 도구를 쓰는 팀도 있습니다. 어느 쪽이든 Git에 남는 값은 latest가 아니라 고유 태그나 digest여야 합니다.",
+          "A07의 HPA를 함께 쓴다면 Git의 replicas와 HPA가 바꾼 replicas가 계속 달라 보입니다. HPA 대상 Deployment는 매니페스트에서 replicas를 빼거나 Argo CD에서 해당 필드를 비교 대상에서 제외합니다."
+        ],
+        "sources": [
+          [
+            "Argo CD · Kustomize",
+            "https://argo-cd.readthedocs.io/en/stable/user-guide/kustomize/"
+          ],
+          [
+            "kustomize edit set image",
+            "https://kubectl.docs.kubernetes.io/references/kustomize/kustomization/images/"
+          ]
+        ]
+      },
+      {
+        "title": "latest 태그를 다시 push하면 Argo CD가 새 버전을 배포할까요?",
+        "lead": "먼저 자신의 말로 답하고, 해설을 열어 비교해 보세요.",
+        "kind": "CHECK YOUR UNDERSTANDING",
+        "answer": "기대대로 되지 않습니다. Git의 image: fe-study:latest는 그대로이므로 Argo CD가 볼 차이가 없어 Rollout이 시작되지 않습니다. 이미 latest를 받아 둔 Node는 IfNotPresent에서 캐시를 재사용하고, 새로 뜬 Pod만 새 이미지를 받을 수 있어 Pod마다 버전이 달라질 수 있습니다. 어떤 코드가 실행 중인지 추적하거나 되돌리기도 어렵습니다. 고유 태그(커밋 SHA 등)나 digest를 Git에 기록해야 합니다.",
+        "notes": []
+      },
+      {
         "title": "스터디를 마치며: 이제 설명할 수 있나요?",
         "lead": "먼저 자신의 말로 답하고, 해설을 열어 비교해 보세요.",
         "kind": "CHECK YOUR UNDERSTANDING",
-        "answer": "① Deployment→ReplicaSet→Pod는 관리 관계. ② Service는 안정적 접점이며 VIP는 가상 주소. ③ Gateway API는 요청 라우팅 설정. ④ 위치 선호도와 버전별 가중치는 별개. ⑤ Rollout은 과정, 세 가지 전략은 교체·전환 방식. ⑥ Argo CD는 Git의 배포 선언을 반영하는 도구입니다.",
+        "answer": "① Deployment→ReplicaSet→Pod는 관리 관계. ② Service는 안정적 접점이며 VIP는 가상 주소. ③ Gateway API는 요청 라우팅 설정. ④ 위치 선호도와 버전별 가중치는 별개. ⑤ Rollout은 과정, 세 가지 전략은 교체·전환 방식. ⑥ 운영 이미지는 레지스트리의 고유 태그로 가져오고, Kustomize 등으로 환경별 차이를 관리합니다. ⑦ Argo CD는 Git의 배포 선언을 반영하는 도구입니다.",
         "notes": [
           "마무리: 포트 포워딩 터미널을 종료하고 minikube stop으로 환경을 보관합니다. 전체 환경이 더 이상 필요 없을 때만 minikube delete로 삭제하세요."
         ]
@@ -1964,7 +2218,7 @@
     "slides": [
       {
         "title": "기본 과정 다음, 운영을 생각해 봅시다",
-        "lead": "심화 01~06은 각 1회 2시간을 권장합니다. 기본 10주 이후 필요한 순서로 이어갑니다.",
+        "lead": "심화 01~07은 각 1회 2시간을 권장합니다. 기본 10주 이후 필요한 순서로 이어갑니다.",
         "cards": [
           [
             "A01–A02",
@@ -1975,8 +2229,8 @@
             "/와 /api 분리·Rewrite·접근 로그·요청 헤더"
           ],
           [
-            "A05–A06",
-            "배포 관찰·Zone 선호·Region 장애와 전환"
+            "A05–A07",
+            "배포 관찰·Zone·Region 장애·리소스와 오토스케일링"
           ]
         ],
         "notes": [
@@ -2707,6 +2961,177 @@
         "lead": "먼저 직접 설명한 뒤 해설과 비교해 보세요.",
         "kind": "CHECK",
         "answer": "아닙니다. 다른 Region의 서비스·데이터·용량과 글로벌 진입점의 상태 확인·전환 정책이 필요합니다. trafficDistribution은 같은 Service가 사용할 수 있는 Endpoint 중 위치 선호를 표현합니다."
+      }
+    ]
+  },
+  {
+    "id": "A07",
+    "track": "advanced",
+    "short": "리소스 · 오토스케일링",
+    "title": "requests는 예약, limits는 상한",
+    "description": "CPU·메모리 requests/limits가 배치·성능·재시작에 주는 영향과 HPA로 Pod 수를 조정하는 원리를 관찰합니다.",
+    "type": "심화 · 개념 + 실습",
+    "sources": [
+      [
+        "리소스 관리",
+        "https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/"
+      ],
+      [
+        "메모리 리소스 할당",
+        "https://kubernetes.io/docs/tasks/configure-pod-container/assign-memory-resource/"
+      ],
+      [
+        "HorizontalPodAutoscaler",
+        "https://kubernetes.io/docs/tasks/run-application/horizontal-pod-autoscale/"
+      ],
+      [
+        "HPA 실습",
+        "https://kubernetes.io/docs/tasks/run-application/horizontal-pod-autoscale-walkthrough/"
+      ]
+    ],
+    "slides": [
+      {
+        "title": "requests와 limits는 다른 질문에 답합니다",
+        "lead": "requests는 ‘이만큼은 확보해 주세요’, limits는 ‘이 이상은 쓰지 마세요’입니다.",
+        "table": {
+          "headers": [
+            "설정",
+            "누가 보나",
+            "의미",
+            "초과했을 때"
+          ],
+          "rows": [
+            [
+              "requests.cpu",
+              "스케줄러",
+              "Pod를 배치할 Node에 남아 있어야 하는 CPU 양",
+              "초과 사용 자체는 가능. 여유 CPU가 있으면 더 씀"
+            ],
+            [
+              "requests.memory",
+              "스케줄러",
+              "배치 기준이 되는 메모리 양",
+              "초과 사용 가능. 단 Node 메모리 부족 시 먼저 정리될 후보"
+            ],
+            [
+              "limits.cpu",
+              "kubelet·커널",
+              "CPU 사용 상한",
+              "재시작 없이 느려짐 (throttling)"
+            ],
+            [
+              "limits.memory",
+              "kubelet·커널",
+              "메모리 사용 상한",
+              "컨테이너 종료 (OOMKilled) 후 재시작"
+            ]
+          ]
+        },
+        "notes": [
+          "CPU 50m은 0.05 CPU, 250m은 0.25 CPU입니다. 메모리 64Mi는 64 메비바이트입니다. 기본 과정 9주차와 심화 apps.yaml에 이미 이 값이 들어 있었습니다. 이번 챕터에서는 그 숫자가 실제로 무엇을 바꾸는지 관찰합니다.",
+          "스케줄러는 Node의 실제 사용량이 아니라 이미 배치된 Pod들의 requests 합계를 기준으로 ‘자리가 남았는지’ 계산합니다. 그래서 requests를 너무 크게 잡으면 Node가 한가해 보여도 새 Pod가 Pending이 될 수 있고, 너무 작게 잡으면 한 Node에 Pod가 몰려 서로 CPU를 다투게 됩니다.",
+          "CPU는 나눠 쓸 수 있는 자원이라 상한을 넘으면 기다리게 할 수 있습니다. 메모리는 이미 쓴 것을 돌려받기 어려워 상한을 넘으면 프로세스를 종료합니다. 이 차이가 두 증상의 차이를 만듭니다."
+        ]
+      },
+      {
+        "title": "잘못 잡으면 나타나는 세 가지 증상",
+        "lead": "증상마다 확인 위치가 다릅니다. 앱 버그로 단정하기 전에 상태부터 읽습니다.",
+        "cards": [
+          [
+            "Pending · Insufficient cpu/memory",
+            "requests 합계를 받아줄 Node가 없음. describe pod의 Events에서 FailedScheduling 확인."
+          ],
+          [
+            "느린 응답 · CPU throttling",
+            "limits.cpu에 막혀 처리 시간이 늘어남. 재시작은 없고 kubectl top과 응답 시간으로 확인."
+          ],
+          [
+            "재시작 반복 · OOMKilled",
+            "limits.memory를 넘어 종료. describe의 Last State: Terminated, Reason: OOMKilled, Exit Code 137."
+          ]
+        ],
+        "notes": [
+          "SSR 서버(Next.js·Nuxt 등)는 첫 요청이나 빌드 캐시 로딩 때 메모리가 순간적으로 커지는 경우가 많습니다. 로컬에서 잘 돌던 앱이 클러스터에서만 재시작을 반복한다면 logs보다 describe의 Last State를 먼저 확인합니다. OOMKilled는 앱이 직접 에러 로그를 남기기 전에 종료되는 경우가 많습니다.",
+          "Node.js는 컨테이너 메모리 limit을 기준으로 힙 크기를 정하지만, 버전·설정에 따라 다를 수 있습니다. 필요하면 NODE_OPTIONS=--max-old-space-size로 힙 상한을 limit보다 여유 있게 낮춰 둡니다.",
+          "requests와 limits를 모두 같은 값으로 두면 Guaranteed, requests만 두거나 다르게 두면 Burstable, 둘 다 없으면 BestEffort라는 QoS 등급이 됩니다. Node 메모리가 부족할 때 BestEffort부터 정리될 가능성이 큽니다. 운영 앱에는 최소한 requests를 적습니다."
+        ]
+      },
+      {
+        "title": "실습: 메모리 limit을 넘기면 OOMKilled",
+        "lead": "일부러 메모리를 계속 늘리는 Pod를 만들어 종료 이유를 읽습니다.",
+        "kind": "LAB",
+        "code": "# k8s/labs/advanced 폴더에서 실행\nkubectl apply -f oom-demo.yaml\nkubectl -n advanced-study get pod oom-demo -w\n# Ctrl+C 후\nkubectl -n advanced-study describe pod oom-demo\nkubectl -n advanced-study logs oom-demo --previous\n# 관찰이 끝나면 반드시 삭제\nkubectl -n advanced-study delete pod oom-demo",
+        "file": "advanced/oom-demo.yaml",
+        "notes": [
+          "이 Pod는 0.2초마다 10MiB씩 메모리를 채웁니다. limits.memory가 64Mi이므로 몇 초 안에 종료되고 restartPolicy: Always에 따라 다시 시작합니다. 재시작이 반복되면 STATUS가 CrashLoopBackOff로 바뀌고 다음 시작까지 대기 시간이 늘어납니다.",
+          "logs --previous에서 마지막으로 찍힌 allocated 값을 보면 limit 근처에서 멈췄다는 것을 알 수 있습니다. 10주차의 CrashLoopBackOff 진단 순서와 비교해 보세요. 앱 로그에 원인이 없다는 점이 핵심입니다."
+        ],
+        "expected": "STATUS가 OOMKilled → Running → CrashLoopBackOff로 바뀌고 RESTARTS가 늘어납니다. describe에서 Last State: Terminated, Reason: OOMKilled, Exit Code: 137을 확인합니다.",
+        "trouble": "오래 Running으로 남는다면 이미지가 fe-advanced:v1인지, limits가 적용되었는지(kubectl get pod oom-demo -o yaml) 확인합니다. 학습용 클러스터의 메모리 자체가 부족하면 다른 Pod에 영향이 없도록 관찰 직후 삭제합니다."
+      },
+      {
+        "title": "사용량을 보려면 metrics-server가 필요합니다",
+        "lead": "kubectl top과 HPA는 Metrics API에서 CPU·메모리 사용량을 읽습니다.",
+        "kind": "LAB",
+        "code": "minikube addons enable metrics-server\nkubectl -n kube-system rollout status deployment/metrics-server\n# 수집에 1분 정도 걸릴 수 있습니다\nkubectl top nodes\nkubectl -n advanced-study top pods",
+        "notes": [
+          "metrics-server는 각 Node의 kubelet에서 사용량을 모아 Metrics API로 제공합니다. 장기 보관용 모니터링 시스템이 아니라 지금 이 순간의 값을 보여주는 용도입니다. 추세·알림은 Prometheus 같은 별도 도구가 담당합니다.",
+          "kubectl top의 CPU 값(예: 3m)과 Deployment에 적은 requests(50m)를 나란히 놓고 비교해 보세요. 다음 슬라이드의 HPA 사용률은 이 두 값의 비율입니다."
+        ],
+        "expected": "api·frontend Pod마다 CPU(m)와 MEMORY(Mi) 사용량이 표시됩니다.",
+        "trouble": "error: Metrics API not available이면 metrics-server Pod가 Ready인지, 1분 정도 지났는지 확인합니다. 클라우드 클러스터는 기본 설치되어 있거나 별도 설치 방법이 다를 수 있습니다."
+      },
+      {
+        "title": "HPA는 사용률을 보고 replicas를 바꿉니다",
+        "lead": "Pod 하나를 크게 만드는 것이 아니라 Pod 개수를 늘리고 줄입니다.",
+        "flow": [
+          "metrics-server: 현재 CPU",
+          "HPA: 목표와 비교",
+          "Deployment replicas 변경",
+          "ReplicaSet: Pod 생성·삭제",
+          "Service: Ready Pod로 분산"
+        ],
+        "cards": [
+          [
+            "사용률의 기준",
+            "averageUtilization 50은 requests의 50%. requests 50m이면 Pod당 평균 25m이 목표."
+          ],
+          [
+            "계산 방식",
+            "원하는 Pod 수 ≈ ⌈현재 Pod 수 × 현재 사용률 ÷ 목표 사용률⌉. min~max 범위 안에서."
+          ],
+          [
+            "줄일 때는 천천히",
+            "급격한 증감 반복을 막기 위해 scale down은 기본 5분 안정화 창을 둡니다. 실습 파일은 60초."
+          ]
+        ],
+        "notes": [
+          "HPA는 requests가 없는 컨테이너의 CPU 사용률을 계산할 수 없습니다. 오토스케일링을 쓰려면 requests가 먼저 적절해야 합니다. requests를 너무 작게 잡으면 사용률이 쉽게 100%를 넘어 Pod가 과하게 늘어납니다.",
+          "HPA가 Deployment의 replicas를 직접 바꾸므로, Git에 replicas: 2를 적어 두고 Argo CD가 자동 Sync하면 둘이 서로 값을 되돌리는 상황이 생길 수 있습니다. HPA를 쓰는 Deployment는 매니페스트에서 replicas를 빼거나 Argo CD의 ignoreDifferences 등으로 구분합니다.",
+          "Pod가 늘어나도 새 Pod가 Ready가 될 때까지는 요청을 받지 못합니다. A01의 Startup·Readiness 설정과 이미지 크기가 확장 속도를 결정합니다. 순간적인 트래픽 폭증을 HPA만으로 완전히 흡수하기는 어렵습니다."
+        ]
+      },
+      {
+        "title": "실습: 부하를 걸고 Pod가 늘어나는지 관찰",
+        "lead": "api에 CPU를 쓰는 요청을 계속 보내고, 멈춘 뒤 다시 줄어드는 것까지 봅니다.",
+        "kind": "LAB",
+        "code": "# server.mjs에 /api/cpu가 추가되었으므로 이미지를 다시 빌드합니다\ndocker build -t fe-advanced:v1 .\nminikube image load fe-advanced:v1\nkubectl -n advanced-study rollout restart deployment/api\nkubectl -n advanced-study rollout status deployment/api\n\nkubectl apply -f hpa.yaml\nkubectl apply -f load-generator.yaml\n# 다른 터미널에서 관찰\nkubectl -n advanced-study get hpa api -w\nkubectl -n advanced-study get pods -l app=advanced-api -w\n\n# 부하 중지 후 축소 관찰\nkubectl -n advanced-study delete pod load-generator\nkubectl -n advanced-study describe hpa api",
+        "file": "advanced/hpa.yaml",
+        "notes": [
+          "load-generator는 클러스터 안에서 http://api/api/cpu?ms=100을 50ms마다 호출합니다. 요청 하나가 약 100ms 동안 CPU를 쓰므로 api Pod 2개의 requests(50m씩)를 훨씬 넘는 부하가 됩니다. 같은 폴더의 load-generator.yaml도 내려받아 두세요.",
+          "TARGETS 열의 cpu: 180%/50% 같은 값을 읽어 보세요. 앞의 숫자가 requests 대비 현재 평균 사용률입니다. 몇십 초 간격으로 REPLICAS가 늘어나며 maxReplicas 5에서 멈춥니다. limits.cpu 250m 때문에 Pod 하나가 쓸 수 있는 CPU에도 상한이 있다는 점을 함께 확인합니다.",
+          "부하를 지우면 바로 줄지 않습니다. hpa.yaml의 scaleDown 안정화 창 60초가 지나고 사용률이 목표 아래로 유지되어야 minReplicas 2로 돌아갑니다. describe hpa의 Events에서 SuccessfulRescale 기록을 확인합니다.",
+          "실습이 끝나면 kubectl -n advanced-study delete hpa api로 HPA를 지웁니다. 남겨 두면 apps.yaml을 다시 apply해도 HPA가 replicas를 계속 조정합니다."
+        ],
+        "expected": "부하 중 api Pod가 2 → 3~5개로 늘어나고, 부하 삭제 후 1~2분 안에 2개로 돌아옵니다.",
+        "trouble": "TARGETS가 <unknown>/50%이면 metrics-server가 준비되지 않았거나 api 컨테이너에 requests가 없는 경우입니다. /api/cpu가 404면 이미지를 새로 빌드·로드한 뒤 rollout restart를 했는지 확인합니다."
+      },
+      {
+        "title": "HPA 목표 CPU 50%는 limits의 50%인가요?",
+        "lead": "먼저 자신의 말로 답하고, 해설을 열어 비교해 보세요.",
+        "kind": "CHECK YOUR UNDERSTANDING",
+        "answer": "아닙니다. Resource 타입의 Utilization은 requests 대비 비율입니다. requests 50m·limits 250m이면 목표는 Pod당 평균 25m이고, 사용률이 100%를 넘는 값(예: 300%)도 나올 수 있습니다. requests가 없으면 사용률을 계산하지 못합니다. 또한 메모리 누수처럼 Pod마다 사용량이 계속 늘어나는 문제는 Pod 수를 늘려도 해결되지 않습니다.",
+        "notes": []
       }
     ]
   }

@@ -2,7 +2,7 @@
   "id": "09",
   "short": "Rollout · 배포 전략",
   "title": "새 버전을 안전하게 전달하기",
-  "description": "롤링 업데이트·블루-그린·카나리를 그림으로 비교합니다.",
+  "description": "롤링 업데이트·블루-그린·카나리를 그림으로 비교하고, 배포 중 FE 버전이 섞이는 문제를 다룹니다.",
   "type": "개념 + 실습",
   "sources": [
     [
@@ -20,6 +20,10 @@
     [
       "Canary",
       "https://argo-rollouts.readthedocs.io/en/stable/features/canary/"
+    ],
+    [
+      "MDN Cache-Control",
+      "https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Cache-Control"
     ]
   ],
   "slides": [
@@ -110,6 +114,97 @@
         "빠른 전환이 중요하고 추가 환경 비용을 감당할 수 있다면 Blue-Green을 검토할 수 있습니다. 실제 사용자 요청으로 위험을 제한하며 관찰하려면 Canary가 도움이 됩니다. 일반적인 Stateless 앱의 기본 업데이트에는 Rolling Update부터 이해하면 좋습니다.",
         "어떤 전략도 앱·DB의 하위 호환성을 자동으로 해결하지 않습니다. 이번 스터디에서는 세 전략만 비교하고 Argo Rollouts 설치 실습은 하지 않습니다."
       ]
+    },
+    {
+      "title": "FE에서 먼저 터지는 문제: 두 버전이 섞입니다",
+      "lead": "배포 중에는 v1 HTML을 받은 브라우저가 v2 Pod에 JS 청크를 요청할 수 있습니다.",
+      "flow": [
+        "v1 Pod: index.html",
+        "브라우저: app.3f2a.js 참조",
+        "Rolling·Canary 진행",
+        "v2 Pod: Settings.a1b2.js 없음",
+        "404 · ChunkLoadError"
+      ],
+      "notes": [
+        "Vite·webpack 빌드는 파일 내용으로 해시를 만들어 /assets/Settings.a1b2.js 같은 이름을 붙입니다. 새 버전을 빌드하면 바뀐 파일의 해시가 달라지고, 각 Pod 이미지에는 자기 버전의 파일만 들어 있습니다.",
+        "사용자가 v1 화면을 연 상태에서 다른 페이지로 이동하면 lazy import가 v1 해시의 청크를 요청합니다. 그 요청이 이미 교체된 v2 Pod로 가면 404가 나고, 화면이 하얗게 멈추거나 Failed to fetch dynamically imported module 오류가 납니다. 반대로 v2 HTML을 받은 뒤 v1 Pod로 가도 같은 일이 생깁니다.",
+        "Service와 Gateway는 요청마다 대상을 고릅니다. 8주차의 90:10 가중치도 ‘사용자’가 아니라 ‘요청’ 단위로 나눕니다. 그래서 Canary에서는 한 사용자의 HTML과 청크 요청이 서로 다른 버전으로 가는 일이 더 자주 생깁니다. maxUnavailable: 0이나 Readiness는 처리 용량을 지키는 설정이지, 버전을 맞춰 주는 설정이 아닙니다."
+      ],
+      "callout": "Pod가 모두 Ready이고 오류율 지표가 낮아도, 배포 시간 동안 일부 사용자 화면만 깨질 수 있습니다."
+    },
+    {
+      "title": "캐시 규칙: HTML은 매번 확인, 해시 파일은 오래",
+      "lead": "이름이 바뀌지 않는 파일과 내용이 바뀌면 이름도 바뀌는 파일은 캐시 정책이 달라야 합니다.",
+      "table": {
+        "headers": [
+          "경로",
+          "Cache-Control 예",
+          "이유"
+        ],
+        "rows": [
+          [
+            "/index.html, SPA fallback",
+            "no-cache",
+            "매 요청마다 서버에 최신 여부를 확인. 오래된 HTML이 사라진 청크를 계속 가리키지 않게 함"
+          ],
+          [
+            "/assets/*.{hash}.js·css",
+            "public, max-age=31536000, immutable",
+            "내용이 바뀌면 이름이 바뀌므로 같은 이름은 영원히 같은 내용"
+          ],
+          [
+            "/favicon.ico, /robots.txt 등 해시 없는 파일",
+            "짧은 max-age 또는 no-cache",
+            "이름이 그대로라 오래 캐시하면 교체가 늦어짐"
+          ]
+        ]
+      },
+      "code": "# nginx 예: 이미지 안의 정적 서버 설정\nlocation = /index.html {\n  add_header Cache-Control \"no-cache\";\n}\nlocation /assets/ {\n  add_header Cache-Control \"public, max-age=31536000, immutable\";\n  try_files $uri =404;   # 없는 청크를 index.html로 바꾸지 않기\n}\nlocation / {\n  try_files $uri /index.html;   # SPA 경로만 fallback\n}",
+      "notes": [
+        "no-cache는 ‘저장하지 말라’가 아니라 ‘쓰기 전에 서버에 확인하라’는 뜻입니다. 저장 자체를 막는 값은 no-store입니다. ETag나 Last-Modified가 있으면 바뀌지 않은 HTML은 304로 가볍게 응답합니다.",
+        "/assets/ 아래에서 없는 파일까지 index.html로 fallback하면, 사라진 청크 요청에 HTML이 200으로 돌아가 MIME type 오류처럼 원인을 알기 어려운 에러가 납니다. 6주차의 SPA fallback 주의점과 같은 이야기입니다.",
+        "앞단에 CDN이 있다면 CDN의 캐시 규칙도 같은 기준으로 맞춥니다. CDN이 index.html을 길게 캐시하면 Pod를 모두 교체한 뒤에도 사용자에게 이전 HTML이 계속 나갈 수 있습니다."
+      ],
+      "sources": [
+        [
+          "MDN Cache-Control",
+          "https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Cache-Control"
+        ],
+        [
+          "Vite 빌드 · 프리로드 오류",
+          "https://vite.dev/guide/build#load-error-handling"
+        ]
+      ]
+    },
+    {
+      "title": "해결: 이전 버전의 정적 파일을 남겨 둡니다",
+      "lead": "배포가 끝날 때까지, 그리고 그 뒤로도 한동안 v1·v2 청크를 모두 응답할 수 있어야 합니다.",
+      "cards": [
+        [
+          "정적 파일을 분리 배포",
+          "빌드한 assets를 오브젝트 스토리지·CDN에 버전별로 누적 업로드. Pod는 HTML·SSR만 담당. 오래된 파일은 며칠 뒤 정리."
+        ],
+        [
+          "이미지에 이전 assets 포함",
+          "작은 규모라면 빌드 시 직전 버전의 /assets를 함께 넣어 두 버전 청크를 모두 서빙."
+        ],
+        [
+          "클라이언트 복구는 보조책",
+          "청크 로드 실패 시 한 번만 새로고침. 무한 새로고침 방지 표시 필요. 근본 해결은 아님."
+        ]
+      ],
+      "notes": [
+        "Sticky session(같은 사용자를 같은 Pod로 보내기)은 Pod가 교체되면 끊기므로 근본 해결이 되지 않습니다. 버전 고정 쿠키·헤더로 라우팅하는 방법도 있지만 Gateway 설정과 운영 부담이 늘어납니다.",
+        "같은 문제가 API에도 있습니다. v2 FE가 아직 v1인 API를 호출하거나, v1 FE가 v2 API를 호출할 수 있습니다. API 필드는 먼저 추가하고(호환 유지) FE를 바꾼 뒤 이전 필드를 나중에 지우는 순서로 배포합니다.",
+        "Vite는 프리로드 실패 시 vite:preloadError 이벤트를 발생시킵니다. 이 이벤트에서 한 번만 location.reload()를 하도록 처리하는 예가 공식 문서에 있습니다. sessionStorage 등에 시도 여부를 기록해 무한 새로고침을 막습니다."
+      ]
+    },
+    {
+      "title": "maxUnavailable: 0이면 청크 404는 생기지 않나요?",
+      "lead": "먼저 자신의 말로 답하고, 해설을 열어 비교해 보세요.",
+      "kind": "CHECK YOUR UNDERSTANDING",
+      "answer": "아닙니다. maxUnavailable: 0은 배포 중 Ready Pod 수가 줄지 않게 하는 용량 설정입니다. 어느 요청이 어느 버전 Pod로 가는지는 바꾸지 않으므로, v1 HTML을 받은 브라우저의 청크 요청이 v2 Pod로 가면 여전히 404가 납니다. 이전 버전 정적 파일을 계속 응답할 수 있게 만들고, HTML은 no-cache로 두어야 합니다.",
+      "notes": []
     },
     {
       "title": "준비된 Pod만 요청을 받아야 합니다",

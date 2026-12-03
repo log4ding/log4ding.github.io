@@ -1,0 +1,23 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: study-prod
+resources:
+  - ../../base
+# CI가 이 줄을 바꾸는 방식이 흔합니다: kustomize edit set image fe-study=fe-study:v2
+images:
+  - name: fe-study
+    newTag: v2
+replicas:
+  - name: frontend
+    count: 3
+patches:
+  - target:
+      kind: Deployment
+      name: frontend
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/env/0/value
+        value: prod-v2
+      - op: replace
+        path: /spec/template/spec/containers/0/resources/limits/memory
+        value: 256Mi

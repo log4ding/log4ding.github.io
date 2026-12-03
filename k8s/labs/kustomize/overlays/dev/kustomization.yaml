@@ -1,0 +1,19 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: study-dev
+resources:
+  - ../../base
+images:
+  - name: fe-study
+    newTag: v1
+replicas:
+  - name: frontend
+    count: 1
+patches:
+  - target:
+      kind: Deployment
+      name: frontend
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/env/0/value
+        value: dev-v1

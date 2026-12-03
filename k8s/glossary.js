@@ -36,6 +36,12 @@ const groups=[
   ['Readiness · Liveness · Startup Probe','각각 요청을 받을 준비, 재시작이 필요한 상태, 초기화 완료를 검사.','readiness 실패는 대상 제외, liveness 실패는 컨테이너 재시작 처리'],
   ['preStop · SIGTERM','preStop은 컨테이너 종료 전 Hook, SIGTERM은 프로세스에 종료를 요청하는 신호.','전파 대기 후 종료 신호를 받아 진행 중 요청 마무리'],
   ['Access Log · Header','접근 로그는 요청·응답 기록, Header는 HTTP 요청·응답의 부가 정보.','X-Study-Id를 로그에 기록해 요청 추적'],
+  ['requests · limits','requests는 배치를 위해 확보할 CPU·메모리 양, limits는 사용 상한.','requests 50m은 0.05 CPU 확보, limits 250m 초과 시 CPU 대기'],
+  ['OOMKilled','메모리 limit을 넘어 컨테이너가 강제 종료된 상태. Exit Code 137.','describe pod의 Last State에서 확인'],
+  ['HPA · metrics-server','HPA는 사용률을 보고 Pod 수를 자동 조정, metrics-server는 현재 CPU·메모리 사용량 제공.','CPU 50% 목표로 api를 2~5개 사이에서 조정'],
+  ['Registry · Tag · Digest','Registry는 이미지 저장소, Tag는 사람이 붙인 이름, Digest는 내용으로 만든 고유 식별자.','fe-study:1.4.2, fe-study@sha256:…'],
+  ['Kustomize · Helm','Kustomize는 base에 환경별 overlay를 덮는 방식, Helm은 템플릿에 값을 넣어 YAML을 만드는 패키지 도구.','overlays/dev와 overlays/prod'],
+  ['Cache-Control · ChunkLoadError','Cache-Control은 캐시 규칙 헤더, ChunkLoadError는 동적 import한 JS 파일을 받지 못한 FE 오류.','배포 중 이전 해시 청크가 404'],
   ['Argo CD · GitOps','Git의 선언된 상태를 기준으로 클러스터 상태를 맞추는 운영 방식과 이를 돕는 도구.','이 수업에서는 개념만 학습']
  ]]
 ];

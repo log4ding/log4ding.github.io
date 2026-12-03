@@ -1,0 +1,18 @@
+# A07: 메모리 limit을 넘겨 OOMKilled를 관찰하는 실습용 Pod
+# 관찰 후 반드시 삭제합니다: kubectl -n advanced-study delete pod oom-demo
+apiVersion: v1
+kind: Pod
+metadata:
+  name: oom-demo
+  namespace: advanced-study
+spec:
+  restartPolicy: Always
+  containers:
+    - name: app
+      image: fe-advanced:v1
+      imagePullPolicy: IfNotPresent
+      # 0.2초마다 10MiB씩 메모리를 채워 64Mi limit을 넘깁니다.
+      command: ["node", "-e", "const a=[];setInterval(()=>{a.push(Buffer.alloc(10*1024*1024,1));console.log('allocated',a.length*10,'MiB')},200)"]
+      resources:
+        requests: {cpu: 50m, memory: 32Mi}
+        limits: {cpu: 250m, memory: 64Mi}

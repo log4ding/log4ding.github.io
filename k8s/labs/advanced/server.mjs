@@ -31,6 +31,12 @@ export function createStudyApp({role='api',version='v1',startupMs=3000,slowMs=15
       log(JSON.stringify({event:'slow-start',study_id:studyId,pod:os.hostname()}));
       return setTimeout(()=>send(200,{...data,finished:true}),slowMs);
     }
+    if(role==='api'&&['/api/cpu','/cpu'].includes(pathname)){
+      // A07 HPA lab: busy-loop for ms (max 500) to create CPU usage on purpose.
+      const ms=Math.min(Math.max(parseInt(new URL(req.url,'http://lab.local').searchParams.get('ms'),10)||100,1),500);
+      const until=Date.now()+ms;let n=0;while(Date.now()<until)n++;
+      return send(200,{...data,busy_ms:ms});
+    }
     return send(404,{...data,error:'route not implemented by this app'});
   });
   const shutdown=()=>{
