@@ -40,9 +40,10 @@
 
 ## 힌트
 
-1. Service 이름을 Deployment와 같게 정했다고 자동 연결되지는 않습니다. get pods --show-labels와 Service selector를 나란히 보세요.
-2. port-forward가 연결했던 Pod가 사라지면 포워딩도 끊길 수 있습니다. Pod 복구 확인과 터널 재연결을 별개로 확인하세요.
-3. 외부 A 레코드의 대상에 10.96.x.x 같은 ClusterIP를 넣지 않습니다. 문서용 외부 VIP 203.0.113.10을 써도 됩니다.
+1. namespace.yaml은 3주차 ‘Namespace도 YAML로 선언할 수 있습니다’의 형식에서 name만 hw1로 바꾸면 됩니다. 다른 YAML의 metadata.namespace도 hw1로 맞추고, namespace.yaml을 가장 먼저 apply하세요.
+2. Service 이름을 Deployment와 같게 정했다고 자동 연결되지는 않습니다. get pods --show-labels와 Service selector를 나란히 보세요.
+3. port-forward가 연결했던 Pod가 사라지면 포워딩도 끊길 수 있습니다. Pod 복구 확인과 터널 재연결을 별개로 확인하세요.
+4. 외부 A 레코드의 대상에 10.96.x.x 같은 ClusterIP를 넣지 않습니다. 문서용 외부 VIP 203.0.113.10을 써도 됩니다.
 
 ## 완료와 정리
 
