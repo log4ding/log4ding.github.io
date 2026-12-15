@@ -43,9 +43,10 @@ Gateway API의 연결 관계와 90:10 가중치를 직접 설계합니다.
 ## 힌트
 
 1. Service 직접 포트 포워딩이 아니라 Envoy 프록시 Service를 포워딩해야 Gateway의 분할을 지나갑니다.
-2. 프록시 Service 조회 시 gateway.envoyproxy.io/owning-gateway-namespace=hw2 라벨도 사용하세요.
+2. 프록시 Service 조회 시 7주차처럼 owning-gateway-name과 owning-gateway-namespace 두 라벨을 함께 쓰고, namespace 값을 hw2로 바꾸세요.
 3. 100회 중 정확히 10회가 v2여야 통과하는 과제가 아닙니다. 표본 오차와 실행한 HTTPRoute 설정을 함께 설명하세요.
 4. Service 참조가 잘못된 가중치 대상이 있으면 일부 요청이 실패할 수도 있습니다. Route 상태와 요청 결과를 모두 수집하세요.
+5. 참조 오류 항목은 7주차 ‘실습: 없는 Service를 가리키면 ResolvedRefs가 바뀝니다’를 참고하세요. 버전별 집계와 상태 코드 집계 명령은 8주차 ‘요청을 모아 실제 비율을 관찰하기’에 있습니다.
 
 ## 완료와 정리
 

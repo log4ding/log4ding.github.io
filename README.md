@@ -4,7 +4,7 @@
 
 강의 파일은 `k8s/chapters/*.json` 및 `k8s/advanced/*.json`에서 관리합니다. `node scripts/build.mjs`를 실행하면 폴더를 읽어 강의 목록을 생성합니다. `node scripts/serve.mjs`로 로컬 미리보기를 실행합니다.
 
-기본 10주 + 심화 7챕터·134개 슬라이드에 개념, 상세 해설, 실습 명령, 예상 결과, 확인 문제와 공식 문서 링크를 포함합니다. 발표 모드, 전체 읽기, 키보드 이동, 코드 복사, 로컬 학습 완료 표시를 지원합니다. 9주차에는 Rolling Update·Blue-Green·Canary의 단계별 그림과 배포 중 FE 버전이 섞일 때의 청크 404·Cache-Control 전략이 있습니다. 10주차는 레지스트리·이미지 태그, Kustomize 환경별 overlay(k8s/labs/kustomize), CI → Git → Argo CD 흐름을 다룹니다.
+기본 10주 + 심화 7챕터·138개 슬라이드에 개념, 상세 해설, 실습 명령, 예상 결과, 확인 문제와 공식 문서 링크를 포함합니다. 발표 모드, 전체 읽기, 키보드 이동, 코드 복사, 로컬 학습 완료 표시를 지원합니다. 9주차에는 Rolling Update·Blue-Green·Canary의 단계별 그림과 배포 중 FE 버전이 섞일 때의 청크 404·Cache-Control 전략이 있습니다. 10주차는 레지스트리·이미지 태그, Kustomize 환경별 overlay(k8s/labs/kustomize), CI → Git → Argo CD 흐름을 다룹니다.
 
 GitHub Pages는 `.github/workflows/pages.yml`을 사용하며 저장소 Settings → Pages의 Source를 GitHub Actions로 설정합니다. 이미 브랜치 기반 Pages를 사용한다면 루트의 `index.html`과 미리 생성된 `catalog.json`으로도 열립니다.
 

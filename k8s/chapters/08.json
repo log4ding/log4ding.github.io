@@ -129,9 +129,9 @@
       "title": "요청을 모아 실제 비율을 관찰하기",
       "lead": "7주차의 Envoy 프록시 포트 포워딩을 켠 상태에서 새 터미널을 사용합니다.",
       "kind": "LAB",
-      "code": "# Windows PowerShell\n1..100 | ForEach-Object { (Invoke-RestMethod http://localhost:8888/api).version } | Group-Object\n\n# macOS / Linux shell\nfor i in $(seq 1 100); do curl -s http://localhost:8888/api; echo; done",
+      "code": "# Windows PowerShell\n1..100 | ForEach-Object { (Invoke-RestMethod http://localhost:8888/api).version } | Group-Object\n\n# macOS / Linux shell\nfor i in $(seq 1 100); do curl -s http://localhost:8888/api; echo; done | grep -o '\"version\":\"[^\"]*\"' | sort | uniq -c\n\n# 실패 건수까지 세려면 상태 코드만 모으기\nfor i in $(seq 1 100); do curl -s -o /dev/null -w '%{http_code}\\n' http://localhost:8888/api; done | sort | uniq -c",
       "notes": [
-        "PowerShell은 v1·v2별 개수를 그룹으로 표시합니다. macOS/Linux 명령은 JSON을 한 줄씩 보여주므로 버전 값으로 개수를 세어 봅니다. 다른 포트의 Service 직접 포워딩 결과와 혼동하지 마세요.",
+        "PowerShell은 v1·v2별 개수를 그룹으로 표시합니다. macOS/Linux 첫 명령은 응답 JSON에서 \"version\" 값만 뽑아 버전별 개수를 셉니다. 예: 89 \"version\":\"v1\" / 11 \"version\":\"v2\". 두 번째 명령은 200·5xx 등 상태 코드별 건수를 셉니다. 다른 포트의 Service 직접 포워딩 결과와 혼동하지 마세요.",
         "split.yaml의 weight를 50:50으로 바꾸고 다시 apply한 뒤 반복합니다. 마지막에 kubectl apply -f route.yaml로 단일 frontend 경로를 복원합니다."
       ],
       "expected": "충분한 호출에서 가중치에 가까운 경향을 관찰합니다. 정확한 일치가 검증 기준은 아닙니다.",
@@ -230,9 +230,10 @@
         ],
         "hints": [
           "Service 직접 포트 포워딩이 아니라 Envoy 프록시 Service를 포워딩해야 Gateway의 분할을 지나갑니다.",
-          "프록시 Service 조회 시 gateway.envoyproxy.io/owning-gateway-namespace=hw2 라벨도 사용하세요.",
+          "프록시 Service 조회 시 7주차처럼 owning-gateway-name과 owning-gateway-namespace 두 라벨을 함께 쓰고, namespace 값을 hw2로 바꾸세요.",
           "100회 중 정확히 10회가 v2여야 통과하는 과제가 아닙니다. 표본 오차와 실행한 HTTPRoute 설정을 함께 설명하세요.",
-          "Service 참조가 잘못된 가중치 대상이 있으면 일부 요청이 실패할 수도 있습니다. Route 상태와 요청 결과를 모두 수집하세요."
+          "Service 참조가 잘못된 가중치 대상이 있으면 일부 요청이 실패할 수도 있습니다. Route 상태와 요청 결과를 모두 수집하세요.",
+          "참조 오류 항목은 7주차 ‘실습: 없는 Service를 가리키면 ResolvedRefs가 바뀝니다’를 참고하세요. 버전별 집계와 상태 코드 집계 명령은 8주차 ‘요청을 모아 실제 비율을 관찰하기’에 있습니다."
         ],
         "check": "완료 기준: 두 가중치 설정의 관측 결과와 설명, 참조 오류의 원인·복구 증거를 제출합니다. 최종 라우팅은 정상 90:10으로 복원하고 포트 포워딩을 종료합니다."
       }

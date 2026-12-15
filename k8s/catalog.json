@@ -763,6 +763,44 @@
         "expected": "새 Pod 응답에 local-study 버전 문자열이 나타납니다."
       },
       {
+        "title": "ConfigMap 연결도 YAML에 적어 둡니다",
+        "lead": "set env 명령이 Deployment에 써 넣은 내용을 파일로 옮기면 이렇게 됩니다.",
+        "code": "# deployment.yaml의 containers 아래 env 부분\n          env:\n            - name: APP_VERSION\n              valueFrom:\n                configMapKeyRef:\n                  name: frontend-config\n                  key: APP_VERSION\n\n# 또는 ConfigMap의 모든 키를 한 번에\n          envFrom:\n            - configMapRef:\n                name: frontend-config",
+        "file": "deployment-configmap.yaml",
+        "table": {
+          "headers": [
+            "방식",
+            "쓰는 곳",
+            "결과"
+          ],
+          "rows": [
+            [
+              "valueFrom.configMapKeyRef",
+              "env 항목 하나",
+              "ConfigMap의 키 하나를 원하는 이름의 환경 변수로"
+            ],
+            [
+              "envFrom.configMapRef",
+              "containers 바로 아래",
+              "ConfigMap의 모든 키를 같은 이름의 환경 변수로"
+            ]
+          ]
+        },
+        "notes": [
+          "kubectl set env --from=configmap/frontend-config는 클러스터의 Deployment만 바꾸고 deployment.yaml 파일은 그대로 둡니다. 나중에 원래 deployment.yaml을 다시 apply하면 연결이 사라지고 value: v1으로 돌아갑니다. 명령으로 바꾼 결과는 kubectl -n study get deployment frontend -o yaml의 env 부분에서 확인해 파일에 옮겨 둡니다.",
+          "deployment-configmap.yaml은 deployment.yaml의 value: v1 자리를 configMapKeyRef로 바꾼 완성본입니다. ConfigMap이 없는 상태에서 Pod가 만들어지면 CreateContainerConfigError가 나므로 configmap.yaml을 먼저 apply합니다.",
+          "적용 순서 예: kubectl apply -f configmap.yaml → kubectl apply -f deployment-configmap.yaml → kubectl -n study rollout status deployment/frontend. 이후 ConfigMap 값만 바꿨다면 rollout restart로 새 Pod를 띄워 반영합니다. 과제와 실무에서는 이 파일 방식으로 남깁니다."
+        ],
+        "expected": "kubectl -n study exec deploy/frontend -- printenv APP_VERSION 결과와 /api 응답의 version이 ConfigMap 값(local-study)과 같습니다.",
+        "trouble": "CreateContainerConfigError면 describe pod의 Events에서 configmap \"frontend-config\" not found 같은 메시지를 확인하고, ConfigMap 이름·키·Namespace가 맞는지 봅니다.",
+        "sources": [
+          [
+            "ConfigMap을 환경 변수로",
+            "https://kubernetes.io/docs/tasks/configure-pod-container/configure-pod-configmap/"
+          ]
+        ]
+      },
+      {
         "title": "FE 환경 변수는 어디서 읽힐까요?",
         "lead": "빌드 때 JS에 들어간 값과 서버 실행 시 읽는 값은 반영 시점이 다릅니다.",
         "cards": [
@@ -990,6 +1028,21 @@
         ]
       },
       {
+        "title": "실습: selector를 틀려 Endpoint가 비는 것을 관찰",
+        "lead": "Pod는 그대로 Running인데 Service의 대상만 사라지는 상황을 직접 만들고 복구합니다.",
+        "kind": "TROUBLESHOOTING LAB",
+        "code": "# 1. 정상 상태 기록\nkubectl -n study get pods --show-labels\nkubectl -n study get endpointslice -l kubernetes.io/service-name=frontend\n\n# 2. selector를 존재하지 않는 라벨로 변경\nkubectl -n study patch service frontend -p '{\"spec\":{\"selector\":{\"app\":\"wrong\"}}}'\nkubectl -n study get svc frontend -o jsonpath='{.spec.selector}'; echo\nkubectl -n study get endpointslice -l kubernetes.io/service-name=frontend\nkubectl -n study describe svc frontend\n\n# 3. 증상 확인: Service로 새 포트 포워딩 시도\nkubectl -n study port-forward service/frontend 8080:80\n\n# 4. 파일 기준으로 복구하고 다시 확인\nkubectl apply -f service.yaml\nkubectl -n study get endpointslice -l kubernetes.io/service-name=frontend",
+        "notes": [
+          "patch는 클러스터의 Service만 바꾸고 service.yaml 파일은 그대로 둡니다. 그래서 마지막에 kubectl apply -f service.yaml을 하면 파일에 적힌 app: frontend로 돌아갑니다. 파일을 직접 고쳐 apply하는 방법도 있지만, 그때는 원래 값으로 되돌리는 것을 잊지 마세요.",
+          "selector가 app: wrong이 되면 그 라벨을 가진 Pod가 없으므로 EndpointSlice의 ENDPOINTS가 비고, describe svc의 Endpoints도 비어 보입니다. Pod 목록·READY·RESTARTS는 바뀌지 않습니다. 앱이 죽은 것이 아니라 연결 조건이 틀린 것입니다.",
+          "Service 포트 포워딩은 selector로 Pod를 찾아 연결하므로 대상 Pod를 찾지 못한다는 오류로 실패합니다. 이미 열려 있던 포워딩은 연결된 Pod에 그대로 붙어 있을 수 있으니, 새로 연 포워딩이나 앞의 dnscheck Pod 안에서 wget http://frontend/api로 확인합니다.",
+          "Windows PowerShell에서는 -p 뒤 JSON의 따옴표 처리가 다를 수 있습니다. 막히면 service.yaml의 app: frontend를 app: wrong으로 고쳐 apply하고, 관찰 후 다시 frontend로 고쳐 apply합니다.",
+          "중간 과제 1에는 이 순서대로 ① 정상 EndpointSlice ② 바꾼 selector ③ 비어 있는 EndpointSlice와 접속 실패 ④ 복구 후 EndpointSlice를 붙이고, Pod 라벨과 selector를 나란히 놓아 원인을 설명하면 됩니다. hw1에서는 -n hw1과 자신의 라벨 이름으로 바꿔 실행합니다."
+        ],
+        "expected": "변경 후 ENDPOINTS가 비고 새 포트 포워딩이 실패합니다. 복구 후 Pod IP:8080 주소가 다시 나타나고 접속이 회복됩니다.",
+        "trouble": "patch 후에도 ENDPOINTS가 보이면 jsonpath 출력으로 selector가 실제로 바뀌었는지, 다른 Pod에 app: wrong 라벨이 붙어 있지 않은지 확인합니다. 복구 후에도 비어 있으면 Pod의 READY가 1/1인지 확인합니다."
+      },
+      {
         "title": "Service가 Pod를 찾지 못할 때 먼저 무엇을 볼까요?",
         "lead": "먼저 자신의 말로 답하고, 해설을 열어 비교해 보세요.",
         "kind": "CHECK YOUR UNDERSTANDING",
@@ -1078,6 +1131,7 @@
           "hints": [
             "namespace.yaml은 3주차 ‘Namespace도 YAML로 선언할 수 있습니다’의 형식에서 name만 hw1로 바꾸면 됩니다. 다른 YAML의 metadata.namespace도 hw1로 맞추고, namespace.yaml을 가장 먼저 apply하세요.",
             "Service 이름을 Deployment와 같게 정했다고 자동 연결되지는 않습니다. get pods --show-labels와 Service selector를 나란히 보세요.",
+            "Selector 오류 항목은 5주차 ‘실습: selector를 틀려 Endpoint가 비는 것을 관찰’의 명령 순서를 -n hw1로 바꿔 따라 하면 됩니다. 변경 전·후·복구 후 EndpointSlice 출력을 모두 남기세요.",
             "port-forward가 연결했던 Pod가 사라지면 포워딩도 끊길 수 있습니다. Pod 복구 확인과 터널 재연결을 별개로 확인하세요.",
             "외부 A 레코드의 대상에 10.96.x.x 같은 ClusterIP를 넣지 않습니다. 문서용 외부 VIP 203.0.113.10을 써도 됩니다."
           ],
@@ -1310,13 +1364,38 @@
         "title": "프록시 Service를 찾아 localhost로 연결하기",
         "lead": "Controller 관리 포트가 아니라 생성된 Envoy 프록시의 Service를 선택합니다.",
         "kind": "LAB",
-        "code": "kubectl -n study get gateway,httproute\nkubectl -n study describe httproute frontend\nkubectl -n envoy-gateway-system get svc -l gateway.envoyproxy.io/owning-gateway-name=study-gateway\n# 실제 출력의 Service 이름으로 ENVOY_SERVICE_NAME을 바꾸세요.\nkubectl -n envoy-gateway-system port-forward svc/ENVOY_SERVICE_NAME 8888:80",
+        "code": "kubectl -n study get gateway,httproute\nkubectl -n study describe httproute frontend\nkubectl -n envoy-gateway-system get svc -l gateway.envoyproxy.io/owning-gateway-name=study-gateway,gateway.envoyproxy.io/owning-gateway-namespace=study\n# 실제 출력의 Service 이름으로 ENVOY_SERVICE_NAME을 바꾸세요.\nkubectl -n envoy-gateway-system port-forward svc/ENVOY_SERVICE_NAME 8888:80",
         "notes": [
           "브라우저에서 http://localhost:8888 과 http://localhost:8888/api 를 확인합니다. 이 연결은 프록시 Pod로 들어간 뒤 HTTPRoute에 따라 backend를 고르므로 Service 직접 포워딩과 다릅니다.",
+          "프록시 Service는 envoy-gateway-system Namespace에 모여 만들어지고, 어느 Gateway의 것인지는 라벨로 구분합니다. owning-gateway-name은 Gateway 이름, owning-gateway-namespace는 그 Gateway가 있는 Namespace입니다. 다른 Namespace에 같은 이름의 Gateway가 있을 수 있으므로 두 라벨을 함께 씁니다. 중간 과제 2에서는 namespace 값을 hw2로 바꿉니다.",
           "HTTPRoute의 Accepted·ResolvedRefs 상태를 확인합니다. 외부 LoadBalancer가 없는 로컬 환경에서는 Gateway Address가 비어 있거나 관련 조건이 아직 준비되지 않을 수 있습니다. 프록시 Pod가 Running이고 경로가 수락되었는지 함께 확인하세요."
         ],
         "expected": "localhost:8888에서 샘플 화면과 API JSON이 보입니다.",
         "trouble": "404면 HTTPRoute 연결과 경로를, 503 등 업스트림 오류면 Service·EndpointSlice·Pod readiness를 확인합니다. 아직 Envoy Service가 없다면 Controller 로그와 Gateway 상태를 확인합니다."
+      },
+      {
+        "title": "실습: 없는 Service를 가리키면 ResolvedRefs가 바뀝니다",
+        "lead": "HTTPRoute의 backendRefs 이름을 일부러 틀리고, Route 상태와 응답을 함께 관찰합니다.",
+        "kind": "TROUBLESHOOTING LAB",
+        "code": "# 1. 정상 상태 기록\nkubectl -n study get httproute frontend -o jsonpath='{range .status.parents[*].conditions[*]}{.type}={.status} ({.reason}){\"\\n\"}{end}'\n\n# 2. backendRefs를 존재하지 않는 Service로 변경\nkubectl -n study patch httproute frontend --type=json -p '[{\"op\":\"replace\",\"path\":\"/spec/rules/0/backendRefs/0/name\",\"value\":\"frontend-missing\"}]'\nkubectl -n study get httproute frontend -o jsonpath='{range .status.parents[*].conditions[*]}{.type}={.status} ({.reason}){\"\\n\"}{end}'\nkubectl -n study describe httproute frontend\n\n# 3. 응답 확인 (프록시 포트 포워딩이 켜진 상태에서)\ncurl -i http://localhost:8888/api\n\n# 4. 파일 기준으로 복구\nkubectl apply -f route.yaml\nkubectl -n study get httproute frontend -o jsonpath='{range .status.parents[*].conditions[*]}{.type}={.status} ({.reason}){\"\\n\"}{end}'",
+        "notes": [
+          "정상일 때는 Accepted=True, ResolvedRefs=True입니다. Accepted는 ‘이 Route가 Gateway에 붙었는가’, ResolvedRefs는 ‘Route가 가리키는 대상을 모두 찾았는가’를 뜻합니다. 두 조건은 따로 움직입니다.",
+          "이름을 틀리면 Route는 여전히 Gateway에 붙어 있으므로 Accepted는 True로 남고, ResolvedRefs가 False(BackendNotFound)로 바뀌는 것이 일반적입니다. describe의 Status · Conditions에서 Message도 읽어 보세요. 대상이 없는 규칙의 요청은 5xx 오류로 응답합니다. 정확한 상태 코드와 본문은 Gateway 구현에 따라 다를 수 있으므로 실제 출력을 기록합니다.",
+          "Windows PowerShell에서는 jsonpath와 -p JSON의 따옴표 처리가 다를 수 있습니다. 그때는 route.yaml의 backendRefs name을 frontend-missing으로 고쳐 apply하고, describe httproute의 Conditions 부분을 기록합니다. curl 대신 브라우저나 Invoke-WebRequest로 응답을 확인합니다.",
+          "중간 과제 2에서는 split 규칙의 backendRefs 중 하나만 틀리게 됩니다. 이때는 가중치만큼 일부 요청만 실패할 수 있으므로 8주차의 상태 코드 집계 명령으로 성공·실패 건수를 세고 Route 상태와 함께 제출합니다."
+        ],
+        "expected": "변경 후 ResolvedRefs=False (BackendNotFound), /api 요청은 5xx 오류. 복구 후 다시 ResolvedRefs=True와 정상 JSON 응답.",
+        "trouble": "상태가 바로 바뀌지 않으면 몇 초 뒤 다시 조회합니다. patch가 path 오류로 실패하면 kubectl -n study get httproute frontend -o yaml로 rules와 backendRefs 위치를 확인합니다.",
+        "sources": [
+          [
+            "HTTPRoute",
+            "https://gateway-api.sigs.k8s.io/api-types/httproute/"
+          ],
+          [
+            "Gateway API 문제 해결",
+            "https://gateway-api.sigs.k8s.io/guides/troubleshooting/"
+          ]
+        ]
       },
       {
         "title": "Gateway API에서 도메인과 HTTPS 연결하기",
@@ -1484,9 +1563,9 @@
         "title": "요청을 모아 실제 비율을 관찰하기",
         "lead": "7주차의 Envoy 프록시 포트 포워딩을 켠 상태에서 새 터미널을 사용합니다.",
         "kind": "LAB",
-        "code": "# Windows PowerShell\n1..100 | ForEach-Object { (Invoke-RestMethod http://localhost:8888/api).version } | Group-Object\n\n# macOS / Linux shell\nfor i in $(seq 1 100); do curl -s http://localhost:8888/api; echo; done",
+        "code": "# Windows PowerShell\n1..100 | ForEach-Object { (Invoke-RestMethod http://localhost:8888/api).version } | Group-Object\n\n# macOS / Linux shell\nfor i in $(seq 1 100); do curl -s http://localhost:8888/api; echo; done | grep -o '\"version\":\"[^\"]*\"' | sort | uniq -c\n\n# 실패 건수까지 세려면 상태 코드만 모으기\nfor i in $(seq 1 100); do curl -s -o /dev/null -w '%{http_code}\\n' http://localhost:8888/api; done | sort | uniq -c",
         "notes": [
-          "PowerShell은 v1·v2별 개수를 그룹으로 표시합니다. macOS/Linux 명령은 JSON을 한 줄씩 보여주므로 버전 값으로 개수를 세어 봅니다. 다른 포트의 Service 직접 포워딩 결과와 혼동하지 마세요.",
+          "PowerShell은 v1·v2별 개수를 그룹으로 표시합니다. macOS/Linux 첫 명령은 응답 JSON에서 \"version\" 값만 뽑아 버전별 개수를 셉니다. 예: 89 \"version\":\"v1\" / 11 \"version\":\"v2\". 두 번째 명령은 200·5xx 등 상태 코드별 건수를 셉니다. 다른 포트의 Service 직접 포워딩 결과와 혼동하지 마세요.",
           "split.yaml의 weight를 50:50으로 바꾸고 다시 apply한 뒤 반복합니다. 마지막에 kubectl apply -f route.yaml로 단일 frontend 경로를 복원합니다."
         ],
         "expected": "충분한 호출에서 가중치에 가까운 경향을 관찰합니다. 정확한 일치가 검증 기준은 아닙니다.",
@@ -1585,9 +1664,10 @@
           ],
           "hints": [
             "Service 직접 포트 포워딩이 아니라 Envoy 프록시 Service를 포워딩해야 Gateway의 분할을 지나갑니다.",
-            "프록시 Service 조회 시 gateway.envoyproxy.io/owning-gateway-namespace=hw2 라벨도 사용하세요.",
+            "프록시 Service 조회 시 7주차처럼 owning-gateway-name과 owning-gateway-namespace 두 라벨을 함께 쓰고, namespace 값을 hw2로 바꾸세요.",
             "100회 중 정확히 10회가 v2여야 통과하는 과제가 아닙니다. 표본 오차와 실행한 HTTPRoute 설정을 함께 설명하세요.",
-            "Service 참조가 잘못된 가중치 대상이 있으면 일부 요청이 실패할 수도 있습니다. Route 상태와 요청 결과를 모두 수집하세요."
+            "Service 참조가 잘못된 가중치 대상이 있으면 일부 요청이 실패할 수도 있습니다. Route 상태와 요청 결과를 모두 수집하세요.",
+            "참조 오류 항목은 7주차 ‘실습: 없는 Service를 가리키면 ResolvedRefs가 바뀝니다’를 참고하세요. 버전별 집계와 상태 코드 집계 명령은 8주차 ‘요청을 모아 실제 비율을 관찰하기’에 있습니다."
           ],
           "check": "완료 기준: 두 가중치 설정의 관측 결과와 설명, 참조 오류의 원인·복구 증거를 제출합니다. 최종 라우팅은 정상 90:10으로 복원하고 포트 포워딩을 종료합니다."
         }
@@ -1824,6 +1904,29 @@
         "notes": [
           "다운로드한 probes-patch.yaml은 전체 리소스가 아닌 Deployment patch입니다. kubectl -n study patch deployment frontend --patch-file probes-patch.yaml로 적용합니다. /healthz 응답은 실습용으로 단순화되어 있습니다.",
           "외부 API가 잠깐 느리다고 Liveness를 실패시켜 모든 Pod를 재시작하는 구성은 문제를 악화할 수 있습니다. Readiness와 Liveness의 판단 기준은 앱 특성에 맞게 설계합니다. CPU requests 50m은 0.05 CPU이며 limits는 사용 상한 설정입니다."
+        ]
+      },
+      {
+        "title": "patch로 바꾼 내용을 완성본 YAML에 합치기",
+        "lead": "kubectl patch는 클러스터만 바꿉니다. 제출·재현할 파일에는 합친 결과를 남깁니다.",
+        "kind": "READ & UNDERSTAND",
+        "code": "spec:\n  replicas: 3\n  strategy:                 # probes-patch.yaml에서\n    type: RollingUpdate\n    rollingUpdate: {maxSurge: 1, maxUnavailable: 0}\n  template:\n    spec:\n      containers:\n        - name: web           # 이 이름이 같아야 같은 컨테이너에 합쳐짐\n          image: fe-study:v1\n          env:                # 4주차 ConfigMap 연결\n            - name: APP_VERSION\n              valueFrom:\n                configMapKeyRef: {name: frontend-config, key: APP_VERSION}\n          startupProbe:   {httpGet: {path: /healthz, port: 8080}, periodSeconds: 2, failureThreshold: 30}\n          readinessProbe: {httpGet: {path: /healthz, port: 8080}, periodSeconds: 3}\n          livenessProbe:  {httpGet: {path: /healthz, port: 8080}, periodSeconds: 10}\n          resources:\n            requests: {cpu: 50m, memory: 64Mi}\n            limits:   {cpu: 250m, memory: 128Mi}",
+        "file": "deployment-full.yaml",
+        "notes": [
+          "probes-patch.yaml에는 바꿀 부분만 들어 있습니다. 같은 위치(spec.strategy, containers의 name: web 아래)에 그대로 끼워 넣으면 됩니다. Pod 템플릿의 containers는 name으로 짝을 맞추므로 name이 다르면 컨테이너가 하나 더 생긴 것처럼 읽힙니다.",
+          "위 코드는 한눈에 보이도록 {} 축약 표기를 섞었습니다. 다운로드한 deployment-full.yaml은 deployment.yaml·ConfigMap 연결·probes-patch.yaml을 합친 전체 파일이며 configmap.yaml을 먼저 apply한 뒤 적용합니다.",
+          "실제로 합쳐진 결과는 kubectl -n study get deployment frontend -o yaml에서 볼 수 있습니다. 다만 status·resourceVersion·uid 같은 클러스터가 붙인 필드까지 섞여 있으므로 그대로 저장하지 말고 spec 중 필요한 부분만 옮깁니다.",
+          "확인: kubectl apply -f deployment-full.yaml 후 kubectl -n study describe deployment frontend에서 StrategyType, Liveness·Readiness·Startup, Limits·Requests가 모두 보이면 됩니다. 파이널 과제의 manifests/에는 이런 완성본을 제출합니다."
+        ],
+        "sources": [
+          [
+            "Deployment",
+            "https://kubernetes.io/docs/concepts/workloads/controllers/deployment/"
+          ],
+          [
+            "kubectl patch",
+            "https://kubernetes.io/docs/tasks/manage-kubernetes-objects/update-api-object-kubectl-patch/"
+          ]
         ]
       },
       {
@@ -2230,6 +2333,7 @@
           ],
           "hints": [
             "이전 과제 YAML을 재사용해도 되지만 Namespace·라벨·parentRefs·Service 이름을 함께 점검하세요.",
+            "ConfigMap 주입은 4주차 ‘ConfigMap 연결도 YAML에 적어 둡니다’, Probe·리소스·배포 전략을 합친 Deployment는 9주차 ‘patch로 바꾼 내용을 완성본 YAML에 합치기’(deployment-full.yaml)를 참고하세요. 명령(set env·patch)으로만 바꾼 설정은 제출 YAML에 남지 않습니다.",
             "ConfigMap env 값이 바뀌어도 이미 실행 중인 컨테이너에는 자동 반영되지 않습니다. 새 Pod 반영과 Git/파일의 최종 상태까지 맞추세요.",
             "가중치 테스트 후 최종 보고서에 현재 정상 운영 대상으로 어느 버전을 선택했는지 명시하세요. 실패한 이미지 참조를 제출 YAML에 남기지 않습니다.",
             "Argo CD 설명은 Git 선언 반영 → Kubernetes 컨트롤러의 Rollout으로 연결하면 됩니다. 설치 화면이나 Sync 실행 증거는 필요 없습니다."

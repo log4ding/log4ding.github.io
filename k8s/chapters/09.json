@@ -230,6 +230,29 @@
       ]
     },
     {
+      "title": "patch로 바꾼 내용을 완성본 YAML에 합치기",
+      "lead": "kubectl patch는 클러스터만 바꿉니다. 제출·재현할 파일에는 합친 결과를 남깁니다.",
+      "kind": "READ & UNDERSTAND",
+      "code": "spec:\n  replicas: 3\n  strategy:                 # probes-patch.yaml에서\n    type: RollingUpdate\n    rollingUpdate: {maxSurge: 1, maxUnavailable: 0}\n  template:\n    spec:\n      containers:\n        - name: web           # 이 이름이 같아야 같은 컨테이너에 합쳐짐\n          image: fe-study:v1\n          env:                # 4주차 ConfigMap 연결\n            - name: APP_VERSION\n              valueFrom:\n                configMapKeyRef: {name: frontend-config, key: APP_VERSION}\n          startupProbe:   {httpGet: {path: /healthz, port: 8080}, periodSeconds: 2, failureThreshold: 30}\n          readinessProbe: {httpGet: {path: /healthz, port: 8080}, periodSeconds: 3}\n          livenessProbe:  {httpGet: {path: /healthz, port: 8080}, periodSeconds: 10}\n          resources:\n            requests: {cpu: 50m, memory: 64Mi}\n            limits:   {cpu: 250m, memory: 128Mi}",
+      "file": "deployment-full.yaml",
+      "notes": [
+        "probes-patch.yaml에는 바꿀 부분만 들어 있습니다. 같은 위치(spec.strategy, containers의 name: web 아래)에 그대로 끼워 넣으면 됩니다. Pod 템플릿의 containers는 name으로 짝을 맞추므로 name이 다르면 컨테이너가 하나 더 생긴 것처럼 읽힙니다.",
+        "위 코드는 한눈에 보이도록 {} 축약 표기를 섞었습니다. 다운로드한 deployment-full.yaml은 deployment.yaml·ConfigMap 연결·probes-patch.yaml을 합친 전체 파일이며 configmap.yaml을 먼저 apply한 뒤 적용합니다.",
+        "실제로 합쳐진 결과는 kubectl -n study get deployment frontend -o yaml에서 볼 수 있습니다. 다만 status·resourceVersion·uid 같은 클러스터가 붙인 필드까지 섞여 있으므로 그대로 저장하지 말고 spec 중 필요한 부분만 옮깁니다.",
+        "확인: kubectl apply -f deployment-full.yaml 후 kubectl -n study describe deployment frontend에서 StrategyType, Liveness·Readiness·Startup, Limits·Requests가 모두 보이면 됩니다. 파이널 과제의 manifests/에는 이런 완성본을 제출합니다."
+      ],
+      "sources": [
+        [
+          "Deployment",
+          "https://kubernetes.io/docs/concepts/workloads/controllers/deployment/"
+        ],
+        [
+          "kubectl patch",
+          "https://kubernetes.io/docs/tasks/manage-kubernetes-objects/update-api-object-kubectl-patch/"
+        ]
+      ]
+    },
+    {
       "title": "실습: 실패한 Rollout을 복구합니다",
       "lead": "잘못된 이미지 태그를 지정해 배포가 멈추는 상태를 관찰합니다.",
       "kind": "LAB",

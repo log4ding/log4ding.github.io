@@ -380,6 +380,7 @@
         ],
         "hints": [
           "이전 과제 YAML을 재사용해도 되지만 Namespace·라벨·parentRefs·Service 이름을 함께 점검하세요.",
+          "ConfigMap 주입은 4주차 ‘ConfigMap 연결도 YAML에 적어 둡니다’, Probe·리소스·배포 전략을 합친 Deployment는 9주차 ‘patch로 바꾼 내용을 완성본 YAML에 합치기’(deployment-full.yaml)를 참고하세요. 명령(set env·patch)으로만 바꾼 설정은 제출 YAML에 남지 않습니다.",
           "ConfigMap env 값이 바뀌어도 이미 실행 중인 컨테이너에는 자동 반영되지 않습니다. 새 Pod 반영과 Git/파일의 최종 상태까지 맞추세요.",
           "가중치 테스트 후 최종 보고서에 현재 정상 운영 대상으로 어느 버전을 선택했는지 명시하세요. 실패한 이미지 참조를 제출 YAML에 남기지 않습니다.",
           "Argo CD 설명은 Git 선언 반영 → Kubernetes 컨트롤러의 Rollout으로 연결하면 됩니다. 설치 화면이나 Sync 실행 증거는 필요 없습니다."

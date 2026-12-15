@@ -119,6 +119,44 @@
       "expected": "새 Pod 응답에 local-study 버전 문자열이 나타납니다."
     },
     {
+      "title": "ConfigMap 연결도 YAML에 적어 둡니다",
+      "lead": "set env 명령이 Deployment에 써 넣은 내용을 파일로 옮기면 이렇게 됩니다.",
+      "code": "# deployment.yaml의 containers 아래 env 부분\n          env:\n            - name: APP_VERSION\n              valueFrom:\n                configMapKeyRef:\n                  name: frontend-config\n                  key: APP_VERSION\n\n# 또는 ConfigMap의 모든 키를 한 번에\n          envFrom:\n            - configMapRef:\n                name: frontend-config",
+      "file": "deployment-configmap.yaml",
+      "table": {
+        "headers": [
+          "방식",
+          "쓰는 곳",
+          "결과"
+        ],
+        "rows": [
+          [
+            "valueFrom.configMapKeyRef",
+            "env 항목 하나",
+            "ConfigMap의 키 하나를 원하는 이름의 환경 변수로"
+          ],
+          [
+            "envFrom.configMapRef",
+            "containers 바로 아래",
+            "ConfigMap의 모든 키를 같은 이름의 환경 변수로"
+          ]
+        ]
+      },
+      "notes": [
+        "kubectl set env --from=configmap/frontend-config는 클러스터의 Deployment만 바꾸고 deployment.yaml 파일은 그대로 둡니다. 나중에 원래 deployment.yaml을 다시 apply하면 연결이 사라지고 value: v1으로 돌아갑니다. 명령으로 바꾼 결과는 kubectl -n study get deployment frontend -o yaml의 env 부분에서 확인해 파일에 옮겨 둡니다.",
+        "deployment-configmap.yaml은 deployment.yaml의 value: v1 자리를 configMapKeyRef로 바꾼 완성본입니다. ConfigMap이 없는 상태에서 Pod가 만들어지면 CreateContainerConfigError가 나므로 configmap.yaml을 먼저 apply합니다.",
+        "적용 순서 예: kubectl apply -f configmap.yaml → kubectl apply -f deployment-configmap.yaml → kubectl -n study rollout status deployment/frontend. 이후 ConfigMap 값만 바꿨다면 rollout restart로 새 Pod를 띄워 반영합니다. 과제와 실무에서는 이 파일 방식으로 남깁니다."
+      ],
+      "expected": "kubectl -n study exec deploy/frontend -- printenv APP_VERSION 결과와 /api 응답의 version이 ConfigMap 값(local-study)과 같습니다.",
+      "trouble": "CreateContainerConfigError면 describe pod의 Events에서 configmap \"frontend-config\" not found 같은 메시지를 확인하고, ConfigMap 이름·키·Namespace가 맞는지 봅니다.",
+      "sources": [
+        [
+          "ConfigMap을 환경 변수로",
+          "https://kubernetes.io/docs/tasks/configure-pod-container/configure-pod-configmap/"
+        ]
+      ]
+    },
+    {
       "title": "FE 환경 변수는 어디서 읽힐까요?",
       "lead": "빌드 때 JS에 들어간 값과 서버 실행 시 읽는 값은 반영 시점이 다릅니다.",
       "cards": [
