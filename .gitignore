@@ -1,3 +1,7 @@
 _site/
 node_modules/
 *.log
+.next/
+next-env.d.ts
+network-server/labs/net/certs/
+*.cpuprofile

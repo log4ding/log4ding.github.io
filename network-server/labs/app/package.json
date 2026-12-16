@@ -1,0 +1,26 @@
+{
+  "name": "ns-orders-lab",
+  "private": true,
+  "type": "module",
+  "description": "Network & Server for Frontend 실습용 주문 API (Node.js + TypeScript)",
+  "engines": {
+    "node": ">=22.6"
+  },
+  "scripts": {
+    "migrate": "node --experimental-strip-types --no-warnings src/migrate.ts",
+    "start": "node --experimental-strip-types --no-warnings src/server.ts",
+    "worker": "node --experimental-strip-types --no-warnings src/worker.ts",
+    "test": "node --experimental-strip-types --no-warnings --test test/*.test.ts",
+    "typecheck": "tsc --noEmit",
+    "race": "node --experimental-strip-types --no-warnings scripts/race.ts"
+  },
+  "dependencies": {
+    "pg": "8.13.1",
+    "redis": "4.7.0"
+  },
+  "devDependencies": {
+    "@types/node": "22.10.2",
+    "@types/pg": "8.11.10",
+    "typescript": "5.8.3"
+  }
+}

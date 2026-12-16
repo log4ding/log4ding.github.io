@@ -1,0 +1,351 @@
+{
+  "id": "04",
+  "short": "프록시 · LB · TLS",
+  "title": "Service는 L4, Ingress는 L7",
+  "description": "리버스 프록시와 로드밸런서, TLS와 SNI를 실습하고 K8s 네트워크 리소스와 연결합니다.",
+  "type": "개념 + 실습 + 과제",
+  "part": "PART 1 · 네트워크",
+  "sources": [
+    [
+      "MDN · 프록시 서버와 터널링",
+      "https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Proxy_servers_and_tunneling"
+    ],
+    [
+      "MDN · CORS",
+      "https://developer.mozilla.org/ko/docs/Web/HTTP/Guides/CORS"
+    ],
+    [
+      "Let's Encrypt · 동작 방식",
+      "https://letsencrypt.org/how-it-works/"
+    ],
+    [
+      "Kubernetes · Service",
+      "https://kubernetes.io/docs/concepts/services-networking/service/"
+    ]
+  ],
+  "slides": [
+    {
+      "title": "포워드 프록시와 리버스 프록시",
+      "lead": "둘 다 ‘중간에서 대신 전달’하지만, 누구를 대신하느냐가 다릅니다.",
+      "table": {
+        "headers": [
+          "",
+          "포워드 프록시",
+          "리버스 프록시"
+        ],
+        "rows": [
+          [
+            "누구 편",
+            "클라이언트 (사내 PC들)",
+            "서버 (우리 서비스)"
+          ],
+          [
+            "클라이언트가 아는가",
+            "설정해서 일부러 씀",
+            "모름. 그냥 서버라고 생각함"
+          ],
+          [
+            "하는 일",
+            "외부 접속 통제·캐시",
+            "라우팅, TLS 종료, 부하 분산, 압축, 캐시, 인증 앞단 처리"
+          ],
+          [
+            "예",
+            "회사 인터넷 프록시",
+            "nginx, Envoy, CDN, 클라우드 LB, Ingress Controller"
+          ]
+        ]
+      },
+      "notes": [
+        "이 과정에서 ‘프록시’라고 하면 대부분 리버스 프록시입니다. 3주차 실습의 nginx, K8s 과정의 Envoy Gateway가 모두 리버스 프록시입니다.",
+        "FE 개발 서버의 proxy 설정(Vite server.proxy, Next rewrites)도 리버스 프록시입니다. 브라우저는 localhost:5173만 알고, 개발 서버가 /api 요청을 실제 API로 대신 전달합니다."
+      ]
+    },
+    {
+      "title": "L4 로드밸런서와 L7 로드밸런서",
+      "lead": "무엇을 보고 나누느냐에 따라 할 수 있는 일이 정해집니다.",
+      "table": {
+        "headers": [
+          "",
+          "L4",
+          "L7"
+        ],
+        "rows": [
+          [
+            "보는 정보",
+            "IP, 포트 (연결)",
+            "Host, 경로, 헤더, 쿠키 (요청)"
+          ],
+          [
+            "나누는 단위",
+            "연결",
+            "요청"
+          ],
+          [
+            "할 수 있는 일",
+            "빠른 전달, TLS는 그대로 통과 가능",
+            "경로 라우팅, 가중치 분할, 재시도, 헤더 추가, TLS 종료"
+          ],
+          [
+            "예",
+            "K8s Service, AWS NLB",
+            "nginx, Envoy, K8s Ingress·Gateway, AWS ALB"
+          ]
+        ]
+      },
+      "notes": [
+        "실제 구성은 보통 둘을 겹칩니다. 클라우드 L4 LB → Ingress Controller(L7) Pod들 → Service(L4) → 앱 Pod. K8s 과정 7주차에서 Envoy 프록시 Service를 찾아 포트 포워딩했던 것이 이 구조의 가운데 부분입니다.",
+        "L7은 요청 내용을 보므로 기능이 많지만, HTTPS라면 암호를 풀어야(TLS 종료) 내용을 볼 수 있습니다. 그래서 L7 프록시가 인증서를 가지고 있습니다."
+      ]
+    },
+    {
+      "title": "실습: 라운드 로빈을 관찰하면 생기는 의문",
+      "lead": "백엔드 a, b를 번갈아 쓰는 규칙(/lb)인데, 결과가 이상하게 보일 수 있습니다.",
+      "kind": "LAB",
+      "code": "# 3주차 compose가 떠 있는 상태에서\nfor i in 1 2 3 4; do curl -s localhost:8080/lb | grep backend; done\n\n# 한 번의 curl로 4개 요청 (한 연결)\ncurl -s localhost:8080/lb localhost:8080/lb localhost:8080/lb localhost:8080/lb | grep backend\n\n# 20번 보내고 개수 세기\nfor i in $(seq 1 20); do curl -s localhost:8080/lb | grep -o '\"backend\": \"[ab]\"'; done | sort | uniq -c",
+      "notes": [
+        "첫 명령에서 a만 계속 나올 수 있습니다. nginx는 CPU 수만큼 worker 프로세스를 띄우고 각 worker가 자기만의 라운드 로빈 순서를 가집니다. 새 연결마다 다른 worker가 받으면 각자 ‘첫 번째’인 a를 고릅니다.",
+        "한 연결에 4개를 보내면 같은 worker가 처리하므로 a, b, a, b로 번갈아 나옵니다. 20번 보내서 세면 전체적으로는 반반에 가깝습니다. ‘분산 알고리즘’과 ‘관찰 방법’을 함께 생각해야 한다는 예입니다.",
+        "이것은 L7 프록시라서 한 연결 안에서도 요청마다 대상을 다시 고른다는 점이 2주차의 L4와 다릅니다."
+      ],
+      "expected": "개별 curl은 a에 치우쳐 보일 수 있고, 한 연결 4건은 a·b 번갈아, 20건 집계는 약 10:10."
+    },
+    {
+      "title": "TLS가 해 주는 세 가지",
+      "lead": "HTTPS의 S는 암호화만이 아닙니다. ‘정말 그 서버인가’를 확인하는 일이 더 중요합니다.",
+      "cards": [
+        [
+          "암호화",
+          "중간에서 내용을 볼 수 없음 (공용 와이파이, 통신사, 프록시)."
+        ],
+        [
+          "무결성",
+          "중간에서 내용을 바꾸면 알아챔."
+        ],
+        [
+          "서버 인증",
+          "인증서로 ‘이 도메인의 주인이 맞다’를 신뢰하는 기관(CA)이 보증."
+        ]
+      ],
+      "notes": [
+        "인증서에는 이 인증서를 쓸 수 있는 도메인 목록(SAN), 유효 기간, 발급 기관이 들어 있습니다. 브라우저는 ‘사이트 인증서 → 중간 인증서 → 브라우저가 이미 아는 루트 CA’로 이어지는 체인을 확인합니다. 중간 인증서를 빠뜨리고 배포하면 일부 클라이언트에서만 오류가 납니다.",
+        "인증서는 만료됩니다(Let's Encrypt는 90일). 운영에서는 자동 갱신이 필수이고, K8s에서는 cert-manager가 이 일을 맡는 경우가 많습니다. 만료 장애는 생각보다 흔합니다."
+      ]
+    },
+    {
+      "title": "SNI와 TLS 종료",
+      "lead": "IP 하나에 여러 도메인의 HTTPS를 받으려면, 암호를 풀기 전에 ‘어느 도메인인지’ 알아야 합니다.",
+      "flow": [
+        "브라우저: ClientHello (SNI = a.local)",
+        "프록시: a.local 인증서 선택",
+        "TLS 종료 (암호 해제)",
+        "Host·경로로 라우팅",
+        "백엔드: HTTP + X-Forwarded-Proto: https"
+      ],
+      "notes": [
+        "SNI(Server Name Indication)는 TLS 시작 메시지에 담긴 도메인 이름입니다. 프록시는 이것을 보고 인증서를 고릅니다. HTTP의 Host 헤더는 암호를 푼 뒤에야 보이므로 인증서 선택에는 쓸 수 없습니다.",
+        "TLS 종료(termination)는 프록시에서 암호를 풀고 뒤쪽에는 평문 HTTP로 보내는 구성입니다. 클러스터 내부까지 암호화가 필요하면 다시 암호화하거나(re-encrypt), 서비스 메시의 mTLS를 씁니다.",
+        "K8s에서는 Ingress의 tls.secretName, Gateway Listener의 certificateRefs가 ‘이 도메인에는 이 인증서’라는 설정입니다(K8s 과정 7주차)."
+      ]
+    },
+    {
+      "title": "실습: 도메인마다 다른 인증서 받기",
+      "lead": "같은 주소:포트(127.0.0.1:8443)로 접속하면서 SNI만 바꿔, 서로 다른 인증서가 오는지 확인합니다.",
+      "kind": "LAB",
+      "code": "# 인증서 내용 보기 (CN과 SAN)\nopenssl x509 -in certs/a.local.pem -noout -subject -ext subjectAltName\n\n# SNI를 바꿔 가며 서버가 주는 인증서 확인\necho | openssl s_client -connect 127.0.0.1:8443 -servername a.local 2>/dev/null | grep subject=\necho | openssl s_client -connect 127.0.0.1:8443 -servername b.local 2>/dev/null | grep subject=\n\n# hosts 파일 없이 이름으로 HTTPS 요청 (실습 인증서를 신뢰 대상으로 지정)\ncurl -s --resolve b.local:8443:127.0.0.1 --cacert certs/b.local.pem https://b.local:8443/",
+      "file": "net/certs.sh",
+      "notes": [
+        "--resolve는 ‘b.local:8443은 127.0.0.1로 가라’는 일회성 DNS 대체입니다. curl은 SNI와 Host 헤더에 b.local을 넣고, 인증서의 도메인도 b.local인지 확인합니다.",
+        "--cacert 없이 접속하면 ‘self-signed certificate’ 오류가 납니다. 실습 인증서는 아무 CA도 보증하지 않기 때문입니다. -k(검증 생략)로 넘어갈 수 있지만, 운영 코드에서 검증을 끄는 것은 TLS의 세 번째 기능(서버 인증)을 버리는 일입니다.",
+        "응답의 xForwardedProto가 https인지 확인하세요. 백엔드는 http로 받았지만, 원래 요청이 https였다는 것을 헤더로 압니다."
+      ],
+      "expected": "a.local은 subject=CN=a.local, b.local은 subject=CN=b.local 인증서를 받습니다. curl 응답의 backend는 b, xForwardedProto는 https.",
+      "trouble": "openssl 출력 형식은 버전마다 조금 다릅니다(subject=CN = a.local 등). LibreSSL(macOS 기본)이어도 같은 명령이 동작합니다."
+    },
+    {
+      "title": "CORS는 브라우저가 지키고, 서버가 허락합니다",
+      "lead": "FE에서 늘 만나던 CORS 오류를 서버 쪽에서 보면, ‘다른 출처에 응답을 보여줘도 되는가’를 서버가 헤더로 답하는 규칙입니다.",
+      "table": {
+        "headers": [
+          "상황",
+          "서버가 할 일"
+        ],
+        "rows": [
+          [
+            "단순 GET (다른 출처)",
+            "Access-Control-Allow-Origin에 허용할 출처를 응답"
+          ],
+          [
+            "JSON POST·커스텀 헤더",
+            "브라우저가 먼저 OPTIONS(preflight)를 보냄 → Allow-Methods·Allow-Headers 응답"
+          ],
+          [
+            "쿠키 포함 요청",
+            "Allow-Credentials: true + Allow-Origin은 * 대신 정확한 출처"
+          ],
+          [
+            "같은 출처로 만들기",
+            "Ingress·프록시에서 /api를 같은 도메인 아래로 라우팅하면 CORS 자체가 필요 없음"
+          ]
+        ]
+      },
+      "notes": [
+        "CORS는 서버를 보호하는 장치가 아닙니다. curl이나 다른 서버는 CORS를 무시하고 요청할 수 있습니다. 브라우저 사용자를 보호하는 규칙이므로, API의 접근 제어는 인증·인가(9주차)로 따로 합니다.",
+        "Access-Control-Allow-Origin: *와 쿠키를 함께 쓸 수 없습니다. 요청의 Origin 헤더를 무조건 그대로 되돌려 주는 설정은 *보다 위험할 수 있으니 허용 목록과 비교합니다.",
+        "3주차 nginx 실습에서 a.local/api/를 b로 보낸 것처럼, 같은 도메인 아래에서 경로로 나누면 브라우저 입장에서는 같은 출처라 CORS가 필요 없습니다. 심화 S02의 Next.js BFF도 같은 이유를 가집니다."
+      ]
+    },
+    {
+      "title": "정리: K8s 네트워크 리소스를 다시 읽기",
+      "lead": "PART 1에서 배운 단어로 K8s 리소스를 한 줄씩 설명해 봅니다.",
+      "table": {
+        "headers": [
+          "K8s",
+          "PART 1의 개념",
+          "계층"
+        ],
+        "rows": [
+          [
+            "Pod IP",
+            "사설 IP (Pod CIDR). 클러스터 밖에서 직접 접근 불가",
+            "L3"
+          ],
+          [
+            "Service · ClusterIP",
+            "가상 IP + kube-proxy의 NAT 규칙. 연결 단위로 Pod 선택",
+            "L4"
+          ],
+          [
+            "NodePort · LoadBalancer",
+            "바깥 주소:포트 → 안쪽 Pod로 바꾸는 NAT·L4 LB",
+            "L4"
+          ],
+          [
+            "CoreDNS",
+            "클러스터 안 DNS. Service 이름 → ClusterIP",
+            "-"
+          ],
+          [
+            "Ingress · Gateway/HTTPRoute",
+            "리버스 프록시 규칙. Host·경로로 요청 단위 라우팅",
+            "L7"
+          ],
+          [
+            "TLS Secret · certificateRefs",
+            "도메인별 인증서. SNI로 선택, 프록시에서 TLS 종료",
+            "L7 앞단"
+          ]
+        ]
+      },
+      "notes": [
+        "K8s 과정을 듣지 않았다면 이 표는 ‘나중에 K8s를 만나면 이렇게 읽으면 된다’는 지도입니다. 다음 주부터 PART 2로 넘어가 서버 코드 안으로 들어갑니다.",
+        "중간 과제 1은 이 표의 오른쪽 개념들을 직접 구성한 프록시 환경에서 증거로 보여주는 과제입니다."
+      ]
+    },
+    {
+      "title": "Service(ClusterIP)에 ‘/api는 api Pod로, /는 web Pod로’ 같은 규칙을 넣을 수 없는 이유는 무엇일까요?",
+      "lead": "먼저 자신의 말로 답하고, 해설을 열어 비교해 보세요.",
+      "kind": "CHECK YOUR UNDERSTANDING",
+      "answer": "Service는 L4라서 IP와 포트만 보고 연결을 전달합니다. 경로(/api)는 HTTP 요청 안에 있는 L7 정보이므로 Service는 볼 수 없습니다. 경로·Host로 나누려면 HTTP를 해석하는 L7 프록시(Ingress, Gateway API의 HTTPRoute)가 필요합니다. HTTPS라면 그 프록시가 TLS를 종료해야 경로를 볼 수 있습니다.",
+      "notes": []
+    },
+    {
+      "title": "중간 과제 1 · 요청 한 번의 여정 보고서",
+      "lead": "직접 구성한 프록시 환경에서 요청 경로를 설계하고, 오류를 만들고, 누가 만든 오류인지 증거로 설명합니다.",
+      "kind": "ASSIGNMENT · 150분 권장",
+      "bullets": [
+        "compose.yaml에 백엔드 c를 추가하고 nginx.conf에 c.local Host 규칙을 만드세요. 또한 a.local의 /admin/ 경로는 c로 가게 하세요.",
+        "502, 503, 504를 각각 재현하고, 각각 누가 만든 응답인지 증거(응답 본문·헤더, docker compose logs proxy, 백엔드 로그) 두 가지 이상으로 설명하세요.",
+        "브라우저 → DNS → TCP → TLS → HTTP → 프록시 → 백엔드 흐름도를 그리고, 각 단계를 K8s 리소스(CoreDNS, Service, Ingress/Gateway, TLS Secret)에 대응시킨 표를 만드세요."
+      ],
+      "callout": "150분 권장 · 상세 요구사항·시간 배분·제출물·평가 기준은 아래 과제 안내에서 확인하세요.",
+      "notes": [
+        "정답 설정을 찾기보다, 내가 만든 설정이 왜 그렇게 동작하는지 출력으로 설명하는 과제입니다. 막히면 아래 힌트를 열어 보세요."
+      ],
+      "assignment": {
+        "chapter": "04",
+        "id": "midterm-1",
+        "title": "중간 과제 1 · 요청 한 번의 여정 보고서",
+        "duration": "150분 권장",
+        "lead": "직접 구성한 프록시 환경에서 요청 경로를 설계하고, 오류를 만들고, 누가 만든 오류인지 증거로 설명합니다.",
+        "prerequisites": [
+          "1~4주차 완료. Docker Desktop 실행, network-server/labs/net의 compose 실습이 한 번 동작한 상태. 이미지 다운로드 시간은 과제 시간에 포함하지 않습니다.",
+          "labs/net 폴더를 hw1 폴더로 복사해서 진행합니다. 원본 파일은 수업 실습용으로 그대로 둡니다."
+        ],
+        "requirements": [
+          "compose.yaml에 백엔드 c를 추가하고 nginx.conf에 c.local Host 규칙을 만드세요. 또한 a.local의 /admin/ 경로는 c로 가게 하세요.",
+          "Host 3개(a.local, b.local, c.local)와 경로 2개(/, /api/ 또는 /admin/)의 조합 6가지 이상을 호출하고, 어느 백엔드가 응답했는지 표로 정리하세요. 근거로 응답의 backend 값이나 X-Backend 헤더를 남깁니다.",
+          "502, 503, 504를 각각 재현하고, 각각 누가 만든 응답인지 증거(응답 본문·헤더, docker compose logs proxy, 백엔드 로그) 두 가지 이상으로 설명하세요.",
+          "c.local 인증서를 만들어 HTTPS로 접속하세요. openssl s_client -servername으로 a.local과 c.local이 서로 다른 인증서를 받는다는 것을 보이고, SNI가 무엇을 해결하는지 3문장 이내로 쓰세요.",
+          "keepalive.mjs로 ‘한 연결에 여러 요청’과 ‘요청마다 새 연결’을 각각 기록하고, L4 로드밸런서에서 이 차이가 어떤 쏠림을 만드는지 설명하세요.",
+          "브라우저 → DNS → TCP → TLS → HTTP → 프록시 → 백엔드 흐름도를 그리고, 각 단계를 K8s 리소스(CoreDNS, Service, Ingress/Gateway, TLS Secret)에 대응시킨 표를 만드세요."
+        ],
+        "schedule": [
+          [
+            "0~20분",
+            "라우팅 설계와 파일 복사"
+          ],
+          [
+            "20~55분",
+            "c 백엔드·Host·경로 규칙 추가, 6가지 호출 표"
+          ],
+          [
+            "55~90분",
+            "502·503·504 재현과 증거 수집"
+          ],
+          [
+            "90~115분",
+            "c.local 인증서와 SNI 확인"
+          ],
+          [
+            "115~130분",
+            "keep-alive 관찰"
+          ],
+          [
+            "130~150분",
+            "흐름도·K8s 대응표·보고서 정리"
+          ]
+        ],
+        "deliverables": [
+          "hw1/ 폴더: compose.yaml, nginx.conf, certs.sh (생성된 인증서·키는 제출하지 않음)",
+          "REPORT.md: 라우팅 결과표, 5xx 3종 재현 명령·증거·원인 설명, SNI 설명, keep-alive 관찰 기록",
+          "journey.png 또는 journey.md: 요청 흐름도와 K8s 리소스 대응표"
+        ],
+        "criteria": [
+          [
+            "라우팅 구성",
+            "25점",
+            "Host·경로 규칙이 의도대로 동작하고 6가지 조합의 결과표와 근거가 있음"
+          ],
+          [
+            "오류 출처 판별",
+            "25점",
+            "502·503·504를 재현하고 각각 생성 주체를 증거 두 가지 이상으로 설명"
+          ],
+          [
+            "TLS·SNI",
+            "20점",
+            "c.local HTTPS 접속, 도메인별 다른 인증서 증거, SNI 역할 설명"
+          ],
+          [
+            "연결 이해",
+            "15점",
+            "연결과 요청의 차이 관찰, L4 분산 쏠림과의 관계 설명"
+          ],
+          [
+            "흐름과 매핑",
+            "15점",
+            "흐름도 단계가 빠짐없고 K8s 리소스 대응이 정확함"
+          ]
+        ],
+        "hints": [
+          "nginx 설정을 바꾼 뒤에는 docker compose restart proxy 또는 docker compose exec proxy nginx -s reload로 반영합니다. 문법 확인은 docker compose exec proxy nginx -t.",
+          "location /admin/은 location / 보다 구체적이므로 먼저 매칭됩니다. 결과가 이상하면 curl -i로 X-Backend 헤더부터 확인하세요.",
+          "certs.sh의 for host in 목록에 c.local을 추가하면 됩니다. curl은 --resolve c.local:8443:127.0.0.1 --cacert certs/c.local.pem 조합으로 hosts 파일 없이 테스트할 수 있습니다.",
+          "503은 nginx가 직접 만든 것(return 503)과 앱이 보낸 것(?status=503)을 둘 다 만들 수 있습니다. 둘을 어떻게 구분하는지 보여주면 좋습니다."
+        ],
+        "check": "완료 기준: 제출 폴더만으로 docker compose up 후 같은 결과를 재현할 수 있고, 각 오류의 출처를 증거로 설명합니다. 과제 후 docker compose down으로 정리합니다."
+      }
+    }
+  ]
+}

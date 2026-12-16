@@ -11,6 +11,15 @@ for(const c of chapters)for(const s of c.slides){
  if(s.file)await access(new URL('../k8s/labs/'+s.file,import.meta.url));
  if(s.assignment){assignments++;assert.equal(s.assignment.criteria.reduce((n,r)=>n+parseInt(r[1]),0),100);}
 }assert.equal(assignments,3);
+// Network & Server 러닝 패스: 기본 13주 + 심화 5챕터, 실습 파일·과제 안내 존재, 평가표 100점
+const ns=JSON.parse(await readFile(new URL('../network-server/catalog.json',import.meta.url),'utf8'));
+assert.equal(ns.filter(c=>c.track==='basic').length,13);assert.equal(ns.filter(c=>c.track==='advanced').length,5);
+let nsAssignments=0;
+for(const c of ns){assert.ok(c.track==='advanced'||c.part,'part missing '+c.id);for(const s of c.slides){
+ assert.ok(s.title,'slide title '+c.id);
+ if(s.file)await access(new URL('../network-server/labs/'+s.file,import.meta.url));
+ if(s.assignment){nsAssignments++;assert.equal(s.assignment.criteria.reduce((n,r)=>n+parseInt(r[1]),0),100);await access(new URL(`../network-server/labs/assignment-${s.assignment.id}.md`,import.meta.url));}
+}}assert.equal(nsAssignments,3);
 for(const mode of ['region']){
  let s=initialTraffic(mode);
  s=advanceTraffic(s).state;s.failedAt=s.tick;
@@ -42,4 +51,4 @@ try{
  const slow=fetch(base+'/api/slow');await started;const closed=app.shutdown();
  assert.equal((await slow).status,200);await closed;assert.ok(logs.some(l=>l.event==='drained'));
 }finally{await app.shutdown();await rm(dir,{recursive:true,force:true});}
-console.log('Verified catalog, assignments, traffic failure/retry accounting, HTTP readiness, CPU load endpoint and graceful drain');
+console.log('Verified catalogs (k8s, network-server), assignments, traffic failure/retry accounting, HTTP readiness, CPU load endpoint and graceful drain');

@@ -1,0 +1,4112 @@
+[
+  {
+    "id": "01",
+    "short": "IP · 포트 · 바인딩",
+    "title": "요청 하나의 여정",
+    "description": "브라우저 요청이 서버 프로세스에 닿기까지 거치는 주소(IP)와 문(포트)을 이해합니다.",
+    "type": "개념 + 실습",
+    "part": "PART 1 · 네트워크",
+    "sources": [
+      [
+        "MDN · HTTP 개요",
+        "https://developer.mozilla.org/ko/docs/Web/HTTP/Guides/Overview"
+      ],
+      [
+        "RFC 1918 사설 주소",
+        "https://www.rfc-editor.org/rfc/rfc1918"
+      ],
+      [
+        "Node.js server.listen",
+        "https://nodejs.org/api/net.html#serverlisten"
+      ],
+      [
+        "Docker 포트 공개",
+        "https://docs.docker.com/engine/network/port-publishing/"
+      ]
+    ],
+    "slides": [
+      {
+        "title": "localhost:3000은 되는데, 왜 다른 곳에서는 안 될까요?",
+        "lead": "이 과정은 FE 개발자가 ‘내 코드 밖’에서 일어나는 일을 설명할 수 있게 되는 13주입니다.",
+        "cards": [
+          [
+            "PART 1 · 네트워크 (1~4주)",
+            "IP·포트·TCP·DNS·HTTP·프록시·TLS. K8s의 Service와 Ingress가 왜 그렇게 생겼는지 이해합니다."
+          ],
+          [
+            "PART 2 · 서버 기본기 (5~10주)",
+            "Node.js + TypeScript로 주문 API를 읽고 고칩니다. API 설계·DB·트랜잭션·인증·테스트."
+          ],
+          [
+            "PART 3 · 운영 (11~13주)",
+            "캐시·큐·관측성·배포, 그리고 FE에서 거의 해 보지 않은 성능 측정과 부하 테스트."
+          ]
+        ],
+        "notes": [
+          "실습은 모두 내 컴퓨터에서 합니다. Node.js 22.6 이상과 Docker(Desktop)가 필요합니다. 저장소의 network-server/labs 폴더에 네트워크 실습(net)과 주문 API(app), Next.js 예제(nextjs)가 들어 있습니다.",
+          "Kubernetes for Frontend 과정을 먼저 들었다면 각 주차 끝에 ‘K8s에서는 이것’이라는 연결 설명이 붙어 있습니다. 듣지 않았어도 이 과정만으로 진행할 수 있으며, 12주차에서만 K8s에 배포하는 선택 실습이 있습니다.",
+          "중간 과제는 4주차·8주차 뒤, 파이널 과제는 13주차 뒤에 있습니다. 심화 5챕터(프로파일링, Next.js 서버 2챕터, 시스템 설계, 리눅스)는 기본 과정 이후 필요한 순서로 듣습니다."
+        ]
+      },
+      {
+        "title": "요청 하나가 거치는 길",
+        "lead": "주소창에 https://shop.example.com/api/orders를 입력하면 이런 순서로 일이 일어납니다.",
+        "flow": [
+          "DNS: 이름 → IP",
+          "TCP: 연결 맺기",
+          "TLS: 암호화 합의",
+          "HTTP: 요청 보내기",
+          "프록시: 목적지 고르기",
+          "서버 프로세스: 처리"
+        ],
+        "notes": [
+          "1~4주차는 이 화살표를 하나씩 엽니다. 1주차는 ‘어느 컴퓨터의 어느 프로그램인가’(IP와 포트), 2주차는 연결(TCP), 3주차는 이름과 요청 내용(DNS·HTTP), 4주차는 중간에 끼는 프록시와 암호화(TLS)입니다.",
+          "개발자도구 Network 탭의 Timing에서 DNS Lookup, Initial connection, SSL, Waiting(TTFB)이 바로 이 단계들입니다. 같은 사이트를 두 번째 열면 DNS와 연결 단계가 사라지는 이유도 2주차에 다룹니다."
+        ]
+      },
+      {
+        "title": "계층으로 나누면 질문이 분명해집니다",
+        "lead": "네트워크 계층을 외울 필요는 없습니다. ‘이 계층은 무엇을 알고 있나’만 구분하세요.",
+        "table": {
+          "headers": [
+            "계층",
+            "답하는 질문",
+            "보는 정보",
+            "예"
+          ],
+          "rows": [
+            [
+              "L3 · IP",
+              "어느 컴퓨터로?",
+              "IP 주소",
+              "10.0.3.7, 203.0.113.10"
+            ],
+            [
+              "L4 · TCP/UDP",
+              "그 컴퓨터의 어느 프로그램으로?",
+              "포트 번호, 연결",
+              ":443, :5432"
+            ],
+            [
+              "L7 · HTTP",
+              "무엇을 원하나?",
+              "메서드, Host, 경로, 헤더, 쿠키",
+              "GET /api/orders, Host: shop.example.com"
+            ]
+          ]
+        },
+        "notes": [
+          "L4 장비는 IP와 포트만 보고 전달하므로 ‘/api는 저쪽으로’ 같은 규칙을 만들 수 없습니다. 경로나 Host로 나누려면 HTTP를 해석하는 L7 장비가 필요합니다.",
+          "K8s에서는: Service(ClusterIP)는 L4, Ingress·Gateway API의 HTTPRoute는 L7입니다. 이 한 줄이 PART 1 전체의 목표입니다. 4주차 마지막에 표로 다시 정리합니다."
+        ]
+      },
+      {
+        "title": "IP 주소와 CIDR 읽기",
+        "lead": "10.244.0.0/16 같은 표기는 ‘앞의 16비트가 같은 주소들의 묶음’이라는 뜻입니다.",
+        "table": {
+          "headers": [
+            "표기",
+            "범위",
+            "개수",
+            "어디서 보나"
+          ],
+          "rows": [
+            [
+              "127.0.0.0/8",
+              "127.0.0.0 ~ 127.255.255.255",
+              "약 1,600만",
+              "루프백: 자기 자신 (localhost)"
+            ],
+            [
+              "10.0.0.0/8",
+              "10.x.x.x",
+              "약 1,600만",
+              "사설: 회사망, 클라우드 VPC, K8s Pod"
+            ],
+            [
+              "172.16.0.0/12",
+              "172.16 ~ 172.31",
+              "약 100만",
+              "사설: Docker 기본 네트워크"
+            ],
+            [
+              "192.168.0.0/16",
+              "192.168.x.x",
+              "약 6만 5천",
+              "사설: 집 공유기"
+            ],
+            [
+              "10.96.0.0/12",
+              "10.96 ~ 10.111",
+              "약 100만",
+              "K8s Service(ClusterIP) 기본 대역"
+            ]
+          ]
+        },
+        "code": "# 내 컴퓨터의 IP 주소 보기\nifconfig | grep 'inet '        # macOS\nip -4 addr                     # Linux\nipconfig                       # Windows",
+        "notes": [
+          "/뒤의 숫자는 고정된 앞부분의 비트 수입니다. /24면 마지막 8비트(256개)가 바뀌고, /16이면 마지막 16비트(65,536개)가 바뀝니다. 숫자가 작을수록 범위가 넓습니다.",
+          "사설 주소는 인터넷에서 직접 찾아갈 수 없는 주소입니다. 같은 10.0.0.5가 우리 회사에도, 다른 회사에도 있을 수 있습니다. 그래서 다음 장의 NAT가 필요합니다."
+        ]
+      },
+      {
+        "title": "사설 IP는 밖에서 바로 들어올 수 없습니다",
+        "lead": "NAT는 주소를 바꿔 주는 장치입니다. 나갈 때는 자동이지만, 들어올 때는 규칙이 있어야 합니다.",
+        "flow": [
+          "노트북 192.168.0.12",
+          "공유기 NAT",
+          "공인 IP 203.0.113.10",
+          "인터넷 서버"
+        ],
+        "notes": [
+          "노트북이 인터넷에 요청하면 공유기가 출발 주소를 자기 공인 IP로 바꾸고 기록해 둡니다. 응답이 오면 기록을 보고 노트북으로 돌려줍니다. 반대로 인터넷에서 먼저 노트북으로 들어오려면 ‘포트 포워딩’ 같은 규칙이 미리 있어야 합니다.",
+          "같은 원리가 계속 반복됩니다. docker run -p 8080:3000은 ‘내 컴퓨터 8080으로 온 것을 컨테이너 3000으로’라는 규칙이고, K8s NodePort·LoadBalancer도 바깥 주소를 안쪽 Pod 주소로 바꿔 주는 규칙입니다.",
+          "K8s의 ClusterIP는 어떤 네트워크 카드에도 실제로 붙어 있지 않은 가상 주소입니다. 각 Node의 kube-proxy가 ‘이 주소로 가는 패킷은 Pod IP 중 하나로 바꿔라’는 NAT 규칙을 만들어 둡니다. 그래서 ClusterIP로 ping은 안 돼도 해당 포트로는 접속됩니다."
+        ]
+      },
+      {
+        "title": "포트는 프로그램의 문 번호입니다",
+        "lead": "한 IP에서 여러 프로그램이 동시에 통신할 수 있게 하는 번호입니다. 연결은 네 개의 값으로 구분합니다.",
+        "table": {
+          "headers": [
+            "개념",
+            "의미",
+            "예"
+          ],
+          "rows": [
+            [
+              "Listen",
+              "서버가 ‘이 주소:포트로 오는 연결을 받겠다’고 열어 둔 상태",
+              "0.0.0.0:3000"
+            ],
+            [
+              "임시 포트",
+              "클라이언트 쪽에서 운영체제가 자동으로 고른 포트",
+              "192.168.0.12:52814"
+            ],
+            [
+              "연결 (4-tuple)",
+              "출발 IP·출발 포트·도착 IP·도착 포트 조합 하나",
+              "192.168.0.12:52814 → 10.0.3.7:3000"
+            ],
+            [
+              "EADDRINUSE",
+              "이미 다른 프로세스가 같은 주소:포트에서 listen 중",
+              "Vite가 5173이 차 있어 5174로 바꾸는 이유"
+            ]
+          ]
+        },
+        "code": "# 지금 listen 중인 포트와 프로세스\nlsof -iTCP -sTCP:LISTEN -n -P      # macOS / Linux\nnetstat -ano | findstr LISTENING   # Windows",
+        "notes": [
+          "1024 미만 포트(80, 443)는 관리자 권한이 필요한 경우가 많아 앱은 보통 3000, 8080 같은 포트에서 listen하고 앞단 프록시가 80/443을 받습니다.",
+          "서버 하나가 수만 명의 연결을 받을 수 있는 이유는 4-tuple이 연결마다 다르기 때문입니다. 서버 포트(3000)는 같아도 클라이언트 IP·포트가 다르면 다른 연결입니다."
+        ]
+      },
+      {
+        "title": "실습: 127.0.0.1과 0.0.0.0의 차이",
+        "lead": "컨테이너 안에서 두 서버를 띄우고, 컨테이너 밖에서 각각 접속해 봅니다.",
+        "kind": "LAB",
+        "code": "# network-server/labs/net 폴더에서\ndocker run --rm -p 4001:4001 -p 4002:4002 -v \"$PWD\":/lab node:22-alpine node /lab/bind.mjs\n\n# 다른 터미널에서\ncurl -m 3 localhost:4001     # 127.0.0.1에만 열린 서버\ncurl -m 3 localhost:4002     # 0.0.0.0(모든 인터페이스)에 열린 서버",
+        "file": "net/bind.mjs",
+        "notes": [
+          "127.0.0.1에 listen하면 ‘같은 환경 안에서 오는 연결만’ 받습니다. 컨테이너 안의 127.0.0.1은 컨테이너 자신이므로, 컨테이너 밖에서 -p로 들어온 연결은 받지 못합니다. 0.0.0.0은 ‘이 환경의 모든 네트워크 주소에서’ 받겠다는 뜻입니다.",
+          "응답의 remote와 local 값을 보세요. 접속한 쪽 주소가 192.168.x.x나 172.17.0.1처럼 보이는 것은 Docker가 NAT로 연결을 전달했기 때문입니다.",
+          "FE에서 자주 만나는 경우: Vite·Next dev 서버를 컨테이너에서 띄웠는데 접속이 안 되면 --host(Vite) 또는 -H 0.0.0.0(Next)을 줍니다. Next.js standalone 서버는 HOSTNAME=0.0.0.0 환경 변수로 같은 일을 합니다(심화 S03)."
+        ],
+        "expected": "4001은 연결이 끊기거나 응답 없이 실패하고(curl exit 52/56 등), 4002는 {\"server\":\"all-interfaces\", ...} JSON을 반환합니다.",
+        "trouble": "포트가 이미 사용 중이라는 오류가 나면 -p 14001:4001처럼 왼쪽(내 컴퓨터 쪽) 번호만 바꾸고 curl도 그 번호로 접속합니다. Windows PowerShell에서는 \"$PWD\" 대신 ${PWD}를 씁니다."
+      },
+      {
+        "title": "실습: 포트가 이미 사용 중일 때",
+        "lead": "EADDRINUSE를 일부러 만들고, 누가 포트를 쓰고 있는지 찾아 정리합니다.",
+        "kind": "LAB",
+        "code": "# 터미널 1\nnode -e \"require('http').createServer((q,s)=>s.end('first')).listen(4500)\"\n\n# 터미널 2: 같은 포트로 하나 더\nnode -e \"require('http').createServer((q,s)=>s.end('second')).listen(4500)\"\n#  → Error: listen EADDRINUSE: address already in use :::4500\n\n# 누가 쓰고 있나\nlsof -iTCP:4500 -sTCP:LISTEN -n -P\n# PID를 확인한 뒤 종료\nkill <PID>",
+        "notes": [
+          "개발 중 서버를 Ctrl+Z로 멈추거나 IDE가 프로세스를 남기면 이 오류가 자주 납니다. 무작정 포트를 바꾸기보다 남은 프로세스를 찾아 정리하는 습관을 들이세요.",
+          ":::4500은 IPv6 표기입니다. Node는 주소를 생략하면 가능한 경우 IPv6의 ::(모든 주소)에 listen하고, 보통 IPv4 연결도 함께 받습니다."
+        ],
+        "expected": "두 번째 프로세스가 EADDRINUSE로 종료되고, lsof 결과에 첫 번째 node 프로세스의 PID가 보입니다."
+      },
+      {
+        "title": "컨테이너 로그에 ‘listening on 3000’이 보이는데 docker run -p 3000:3000으로 접속이 안 됩니다. 무엇부터 확인할까요?",
+        "lead": "먼저 자신의 말로 답하고, 해설을 열어 비교해 보세요.",
+        "kind": "CHECK YOUR UNDERSTANDING",
+        "answer": "① 서버가 127.0.0.1(localhost)에 listen하고 있지 않은지 확인합니다. 컨테이너 밖에서 들어오려면 0.0.0.0이어야 합니다. ② -p 왼쪽·오른쪽 포트가 앱 포트와 맞는지 봅니다. ③ lsof나 docker ps로 실제 공개된 포트를 확인합니다. K8s에서 Pod는 Running인데 Service로 접속이 안 되는 경우에도 같은 원인이 흔합니다.",
+        "notes": []
+      }
+    ],
+    "track": "basic"
+  },
+  {
+    "id": "02",
+    "short": "TCP · 연결 · 타임아웃",
+    "title": "연결은 비싸고, 요청은 싸다",
+    "description": "TCP 연결과 HTTP 요청이 다르다는 것을 관찰하고, L4 분산과 타임아웃의 함정을 이해합니다.",
+    "type": "개념 + 실습",
+    "part": "PART 1 · 네트워크",
+    "sources": [
+      [
+        "MDN · HTTP 연결 관리",
+        "https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Connection_management_in_HTTP_1.x"
+      ],
+      [
+        "Node.js server.keepAliveTimeout",
+        "https://nodejs.org/api/http.html#serverkeepalivetimeout"
+      ],
+      [
+        "MDN · HTTP/2·3 진화",
+        "https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Evolution_of_HTTP"
+      ]
+    ],
+    "slides": [
+      {
+        "title": "TCP가 대신 해 주는 일",
+        "lead": "네트워크는 패킷을 잃어버리고 순서를 바꿉니다. TCP는 그 위에서 ‘믿을 수 있는 통로’를 만듭니다.",
+        "table": {
+          "headers": [
+            "",
+            "TCP",
+            "UDP"
+          ],
+          "rows": [
+            [
+              "연결",
+              "시작 전에 연결을 맺음",
+              "연결 없이 바로 보냄"
+            ],
+            [
+              "순서·재전송",
+              "보장 (잃어버리면 다시 보냄)",
+              "보장하지 않음"
+            ],
+            [
+              "속도 조절",
+              "받는 쪽·네트워크 상황에 맞춤",
+              "없음"
+            ],
+            [
+              "주로 쓰는 곳",
+              "HTTP/1.1·2, DB 연결, SSH",
+              "DNS 조회, 화상통화, HTTP/3(QUIC)"
+            ]
+          ]
+        },
+        "notes": [
+          "HTTP/1.1과 HTTP/2는 TCP 위에서, HTTP/3는 UDP 위의 QUIC이라는 프로토콜 위에서 동작합니다. QUIC은 TCP가 하던 신뢰성 기능을 직접 구현한 것이라, ‘UDP라서 믿을 수 없다’는 뜻은 아닙니다.",
+          "서버 개발에서 TCP를 직접 다룰 일은 드뭅니다. 다만 ‘연결을 맺는 데 비용이 든다’, ‘연결은 재사용된다’는 두 가지 성질이 성능·분산·장애 양상을 결정합니다."
+        ]
+      },
+      {
+        "title": "연결을 맺는 데는 왕복 시간이 듭니다",
+        "lead": "3-way handshake 한 번 + TLS 합의까지 끝나야 첫 HTTP 요청을 보낼 수 있습니다.",
+        "flow": [
+          "SYN →",
+          "← SYN-ACK",
+          "ACK →",
+          "TLS 합의 (1~2 왕복)",
+          "GET /api →",
+          "← 200 OK"
+        ],
+        "notes": [
+          "서울↔미국 서부처럼 왕복 시간(RTT)이 150ms라면, 연결과 TLS에만 300ms 이상이 쓰일 수 있습니다. 같은 연결을 재사용하면 두 번째 요청부터는 이 비용이 없습니다.",
+          "서버 입장에서도 같습니다. API 서버가 DB나 다른 서비스에 요청할 때마다 새 연결을 맺으면 느리고 자원을 많이 씁니다. 그래서 DB 커넥션 풀(8주차)과 HTTP keep-alive agent가 존재합니다."
+        ]
+      },
+      {
+        "title": "연결과 요청은 다릅니다: keep-alive",
+        "lead": "HTTP/1.1은 기본적으로 한 연결로 여러 요청을 차례로 보냅니다. HTTP/2는 한 연결로 동시에 보냅니다.",
+        "table": {
+          "headers": [
+            "",
+            "HTTP/1.1",
+            "HTTP/2"
+          ],
+          "rows": [
+            [
+              "연결당 동시 요청",
+              "1개 (끝나야 다음)",
+              "여러 개 (스트림)"
+            ],
+            [
+              "브라우저 연결 수",
+              "도메인당 최대 6개 정도",
+              "보통 도메인당 1개"
+            ],
+            [
+              "연결 재사용",
+              "keep-alive로 재사용",
+              "항상 재사용"
+            ]
+          ]
+        },
+        "notes": [
+          "개발자도구 Network 탭에서 Connection ID 열을 켜 보세요(열 제목 우클릭). 여러 요청이 같은 ID를 공유하면 같은 연결을 재사용한 것입니다.",
+          "서버는 일정 시간 요청이 없으면 연결을 닫습니다(idle timeout). Node.js 기본값은 5초입니다. 이 값이 앞단 로드밸런서보다 짧으면 문제가 생기는데, 뒤의 ‘타임아웃’ 장에서 봅니다."
+        ]
+      },
+      {
+        "title": "실습: 연결 번호를 붙여 요청을 관찰",
+        "lead": "서버가 TCP 연결마다 번호를 붙여 응답에 넣습니다. curl 사용법에 따라 번호가 달라지는지 봅니다.",
+        "kind": "LAB",
+        "code": "# network-server/labs/net 폴더에서\nnode keepalive.mjs\n\n# 다른 터미널: 한 번의 curl로 3개 요청 → 같은 연결 재사용\ncurl -s localhost:4100 localhost:4100 localhost:4100\n\n# curl을 3번 실행 → 매번 새 연결\nfor i in 1 2 3; do curl -s localhost:4100; done",
+        "file": "net/keepalive.mjs",
+        "notes": [
+          "첫 명령은 connection 값이 모두 같고 requestOnThisConnection이 1, 2, 3으로 늘어납니다. 두 번째 명령은 connection 값이 매번 다르고 clientPort(임시 포트)도 매번 바뀝니다.",
+          "서버 터미널의 [open]/[close] 로그도 보세요. 요청 수와 연결 수가 다르다는 것이 이번 주의 핵심입니다. 다음 장에서 이것이 로드밸런싱에 어떤 영향을 주는지 봅니다."
+        ],
+        "expected": "첫 명령: connection 1, 요청 1·2·3. 두 번째: connection 2, 3, 4가 각각 요청 1개.",
+        "trouble": "Windows PowerShell의 curl은 Invoke-WebRequest의 별칭일 수 있습니다. curl.exe로 실행하세요."
+      },
+      {
+        "title": "연결 단위로 나누면 한쪽으로 쏠릴 수 있습니다",
+        "lead": "L4 로드밸런서는 ‘새 연결’을 어디로 보낼지만 정합니다. 그 연결 위의 요청은 모두 같은 곳으로 갑니다.",
+        "cards": [
+          [
+            "K8s Service (L4)",
+            "새 연결이 생길 때 Pod 하나를 고릅니다. keep-alive 연결 하나로 1만 건을 보내면 1만 건이 한 Pod로 갑니다."
+          ],
+          [
+            "쏠림이 잘 생기는 경우",
+            "서버→서버 호출(연결 풀), gRPC·HTTP/2(긴 연결 하나), Pod를 늘린 직후(기존 연결은 그대로)."
+          ],
+          [
+            "해결 방향",
+            "요청 단위로 고르는 L7 프록시(Ingress·Envoy·서비스 메시), 연결 최대 수명 설정, 클라이언트 쪽 분산."
+          ]
+        ],
+        "notes": [
+          "K8s 과정 5주차의 ‘포트 포워딩은 Pod 한 개로 연결된다’도 같은 현상입니다. 포트 포워딩은 연결 하나를 특정 Pod에 묶습니다.",
+          "브라우저 사용자가 많을 때는 연결도 많아 자연스럽게 퍼집니다. 문제는 소수의 클라이언트가 많은 요청을 보내는 서버 간 통신에서 주로 드러납니다. ‘Pod를 늘렸는데 CPU는 한 Pod만 높다’면 먼저 의심합니다."
+        ]
+      },
+      {
+        "title": "타임아웃은 하나가 아닙니다",
+        "lead": "‘타임아웃 났어요’라는 말만으로는 원인을 알 수 없습니다. 어느 단계의 타임아웃인지 나눠야 합니다.",
+        "table": {
+          "headers": [
+            "종류",
+            "언제 걸리나",
+            "흔한 원인"
+          ],
+          "rows": [
+            [
+              "connect timeout",
+              "연결(SYN)에 응답이 없음",
+              "서버 다운, 방화벽, 잘못된 주소"
+            ],
+            [
+              "read / response timeout",
+              "연결은 됐는데 응답이 늦음",
+              "느린 쿼리, 외부 API 지연, 과부하"
+            ],
+            [
+              "idle (keep-alive) timeout",
+              "연결에 요청이 한동안 없음",
+              "정상 정리. 단, 양쪽 값이 어긋나면 오류"
+            ],
+            [
+              "전체 마감 (deadline)",
+              "요청 전체가 정해진 시간을 넘음",
+              "여러 단계가 조금씩 느려 합계 초과"
+            ]
+          ]
+        },
+        "code": "// 클라이언트: 요청 전체에 3초 제한 (labs/nextjs/lib/orders-api.ts)\nfetch(url, { signal: AbortSignal.timeout(3000) });\n\n// 서버: 앞단 LB의 idle timeout(예: 60초)보다 길게 (labs/app/src/server.ts)\nserver.keepAliveTimeout = 65_000;\nserver.headersTimeout = 66_000;",
+        "notes": [
+          "앞단 로드밸런서가 60초 동안 연결을 유지하려는데 Node 서버가 5초 만에 닫으면, LB가 이미 닫힌 연결에 요청을 보내 간헐적인 502가 납니다. 그래서 서버의 keep-alive 시간을 LB보다 길게 둡니다.",
+          "타임아웃이 없는 요청은 가장 위험합니다. 외부 API가 멈추면 요청이 끝나지 않고 쌓여, 결국 연결·메모리가 바닥납니다. 서버 코드에서 밖으로 나가는 모든 호출에는 타임아웃을 둡니다."
+        ]
+      },
+      {
+        "title": "HTTP/1.1 · HTTP/2 · HTTP/3",
+        "lead": "버전은 ‘같은 요청을 어떻게 실어 나르나’의 차이입니다. 메서드·상태 코드·헤더의 의미는 같습니다.",
+        "table": {
+          "headers": [
+            "",
+            "HTTP/1.1",
+            "HTTP/2",
+            "HTTP/3"
+          ],
+          "rows": [
+            [
+              "전송",
+              "TCP",
+              "TCP",
+              "QUIC (UDP)"
+            ],
+            [
+              "형식",
+              "텍스트",
+              "바이너리 프레임",
+              "바이너리 프레임"
+            ],
+            [
+              "동시 요청",
+              "연결 여러 개 필요",
+              "한 연결에서 다중화",
+              "한 연결에서 다중화"
+            ],
+            [
+              "패킷 손실 시",
+              "그 연결 전체 대기",
+              "TCP 수준에서 전체 대기",
+              "해당 스트림만 대기"
+            ]
+          ]
+        },
+        "notes": [
+          "브라우저↔CDN·로드밸런서 구간은 HTTP/2·3을 쓰고, 그 뒤 프록시↔앱 서버 구간은 HTTP/1.1인 경우가 흔합니다. 구간마다 버전이 다를 수 있습니다.",
+          "개발자도구 Network 탭의 Protocol 열에 h2, h3가 보이면 해당 버전입니다. 로컬 개발 서버는 대부분 http/1.1입니다."
+        ]
+      },
+      {
+        "title": "다른 서버 1대가 keep-alive로 우리 API를 호출합니다. Pod를 1개에서 3개로 늘렸는데 요청이 여전히 첫 Pod로만 갑니다. 왜일까요?",
+        "lead": "먼저 자신의 말로 답하고, 해설을 열어 비교해 보세요.",
+        "kind": "CHECK YOUR UNDERSTANDING",
+        "answer": "K8s Service는 L4라서 ‘새 연결’을 만들 때만 Pod를 고릅니다. 호출하는 서버가 이미 맺어 둔 keep-alive 연결을 계속 재사용하므로, 그 연결이 붙어 있는 첫 Pod로 요청이 계속 갑니다. 연결이 끊기고 새로 맺어질 때 비로소 다른 Pod로 퍼집니다. 요청 단위 분산이 필요하면 L7 프록시를 두거나 연결 최대 수명을 설정합니다.",
+        "notes": []
+      }
+    ],
+    "track": "basic"
+  },
+  {
+    "id": "03",
+    "short": "DNS · HTTP 심화",
+    "title": "이름을 찾고, 요청을 읽는 법",
+    "description": "DNS 조회와 Host 헤더, 상태 코드를 읽고 502·503·504가 어디서 왔는지 구분합니다.",
+    "type": "개념 + 실습",
+    "part": "PART 1 · 네트워크",
+    "sources": [
+      [
+        "MDN · HTTP 상태 코드",
+        "https://developer.mozilla.org/ko/docs/Web/HTTP/Reference/Status"
+      ],
+      [
+        "MDN · Host 헤더",
+        "https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Host"
+      ],
+      [
+        "MDN · X-Forwarded-For",
+        "https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/X-Forwarded-For"
+      ],
+      [
+        "nginx 리버스 프록시",
+        "https://nginx.org/en/docs/http/ngx_http_proxy_module.html"
+      ]
+    ],
+    "slides": [
+      {
+        "title": "DNS는 여러 단계의 캐시를 거칩니다",
+        "lead": "이름을 IP로 바꾸는 과정입니다. 매번 끝까지 묻지 않고, 앞에서 답을 기억해 둡니다.",
+        "flow": [
+          "브라우저 캐시",
+          "OS 캐시 · hosts 파일",
+          "리졸버 (통신사·8.8.8.8·사내 DNS)",
+          "루트 → .com",
+          "권한 DNS 서버"
+        ],
+        "notes": [
+          "각 응답에는 TTL(초)이 붙어 있어 그 시간 동안 캐시됩니다. 레코드를 바꿔도 TTL이 남은 곳에서는 이전 값이 계속 보입니다. 이사 전에 TTL을 미리 짧게 내려 두는 이유입니다.",
+          "/etc/hosts(Windows: C:\\Windows\\System32\\drivers\\etc\\hosts)는 DNS보다 먼저 읽힙니다. 로컬에서 a.local 같은 이름을 쓰고 싶을 때 여기에 127.0.0.1 a.local을 적을 수 있습니다. 이번 실습은 hosts를 고치지 않고 curl 옵션으로 대신합니다."
+        ]
+      },
+      {
+        "title": "레코드 종류 읽기",
+        "lead": "도메인 설정 화면에서 만나는 값들입니다.",
+        "table": {
+          "headers": [
+            "레코드",
+            "의미",
+            "예"
+          ],
+          "rows": [
+            [
+              "A / AAAA",
+              "이름 → IPv4 / IPv6 주소",
+              "shop.example.com → 203.0.113.10"
+            ],
+            [
+              "CNAME",
+              "이름 → 다른 이름 (별칭)",
+              "www.example.com → shop.example.com"
+            ],
+            [
+              "TXT",
+              "임의 문자열 (소유권 확인, 메일 정책)",
+              "google-site-verification=…"
+            ],
+            [
+              "NS",
+              "이 도메인을 책임지는 DNS 서버",
+              "ns1.provider.com"
+            ],
+            [
+              "MX",
+              "메일 받을 서버",
+              "mail.example.com"
+            ]
+          ]
+        },
+        "notes": [
+          "루트 도메인(example.com 자체)에는 CNAME을 둘 수 없다는 규칙이 있어, 클라우드 업체는 ALIAS·ANAME 같은 자체 기능을 제공합니다. 로드밸런서 주소가 이름으로 주어질 때 자주 만납니다.",
+          "K8s 클러스터 안에는 CoreDNS가 있어 frontend.study.svc.cluster.local 같은 이름을 Service의 ClusterIP(A 레코드)로 바꿔 줍니다."
+        ]
+      },
+      {
+        "title": "실습: dig로 DNS 직접 묻기",
+        "lead": "브라우저가 대신 하던 조회를 직접 해 보고, TTL과 CNAME 체인을 읽습니다.",
+        "kind": "LAB",
+        "code": "dig +short developer.mozilla.org\ndig developer.mozilla.org            # ANSWER SECTION의 TTL 숫자 확인\ndig www.github.com CNAME +short     # 별칭 확인\ndig @8.8.8.8 example.com +short     # 특정 리졸버에 묻기\n\n# Windows\nnslookup developer.mozilla.org\nResolve-DnsName www.github.com",
+        "notes": [
+          "같은 dig를 몇 초 간격으로 두 번 실행하면 TTL 숫자가 줄어드는 것을 볼 수 있습니다. 리졸버가 캐시해 둔 답의 남은 시간입니다.",
+          "K8s Pod 안에서 cat /etc/resolv.conf를 보면 search study.svc.cluster.local svc.cluster.local …이 적혀 있습니다. 그래서 같은 Namespace에서는 frontend라는 짧은 이름만으로 Service를 찾을 수 있습니다."
+        ],
+        "expected": "IP 주소 목록, TTL이 포함된 ANSWER SECTION, CNAME 대상 이름이 보입니다.",
+        "trouble": "dig가 없다면 macOS는 기본 포함, Linux는 dnsutils(bind-utils) 패키지를 설치합니다. 사내망에서는 외부 리졸버(8.8.8.8) 접근이 막혀 있을 수 있습니다."
+      },
+      {
+        "title": "IP 하나에 사이트 여러 개: Host 헤더",
+        "lead": "같은 IP로 온 요청도 Host 헤더를 보고 다른 사이트로 보낼 수 있습니다. 이것이 Ingress의 host 규칙입니다.",
+        "code": "GET /api/orders HTTP/1.1\nHost: shop.example.com          ← 브라우저가 주소창의 이름을 넣음\nCookie: sid=…\nAccept: application/json\n\n# curl로 Host만 바꿔 보내기 (DNS 없이 테스트)\ncurl -H \"Host: a.local\" http://localhost:8080/",
+        "notes": [
+          "DNS는 이름을 IP로 바꿀 뿐이고, 그 이름은 HTTP 요청의 Host 헤더에 다시 실립니다. 프록시는 이 헤더를 보고 어느 사이트(server 블록, Ingress 규칙, HTTPRoute hostnames)로 보낼지 정합니다.",
+          "HTTPS에서는 HTTP 헤더가 암호화되어 있어, 암호를 풀기 전에 어느 인증서를 쓸지 정하려면 다른 정보가 필요합니다. 그것이 4주차의 SNI입니다."
+        ]
+      },
+      {
+        "title": "상태 코드를 정확히 고르기",
+        "lead": "FE는 상태 코드를 ‘받는’ 쪽이었다면, 이제는 ‘고르는’ 쪽입니다.",
+        "table": {
+          "headers": [
+            "코드",
+            "의미",
+            "언제"
+          ],
+          "rows": [
+            [
+              "400",
+              "요청 형식이 잘못됨",
+              "JSON 파싱 실패"
+            ],
+            [
+              "401",
+              "누구인지 모름 (인증 필요)",
+              "로그인 안 함, 세션 만료"
+            ],
+            [
+              "403",
+              "누구인지 알지만 권한 없음",
+              "일반 회원이 관리자 API 호출"
+            ],
+            [
+              "404 / 405",
+              "자원이 없음 / 그 메서드는 안 됨",
+              "없는 주문 / GET만 되는 곳에 DELETE"
+            ],
+            [
+              "409",
+              "현재 상태와 충돌",
+              "재고 부족, 이미 가입된 이메일"
+            ],
+            [
+              "422",
+              "형식은 맞지만 값이 규칙 위반",
+              "수량 0, 이메일 형식 아님"
+            ],
+            [
+              "429",
+              "너무 많이 요청함",
+              "rate limit 초과 (9주차)"
+            ],
+            [
+              "500",
+              "서버 내부 오류",
+              "처리하지 못한 예외"
+            ]
+          ]
+        },
+        "notes": [
+          "401과 403을 헷갈리면 FE가 ‘로그인 화면으로 보낼지, 권한 없음 안내를 할지’를 잘못 판단합니다. 401은 다시 로그인하면 해결될 수 있고, 403은 다시 로그인해도 안 됩니다.",
+          "실습 앱(labs/app)은 6주차에서 이 규칙대로 에러를 돌려주는 코드를 읽습니다. 지금은 표만 익혀 둡니다."
+        ]
+      },
+      {
+        "title": "502 · 503 · 504는 누가 만들었을까요?",
+        "lead": "5xx라고 모두 앱 버그가 아닙니다. 프록시가 ‘뒤쪽과 통신하지 못했다’고 대신 만든 응답일 수 있습니다.",
+        "table": {
+          "headers": [
+            "코드",
+            "보통 만든 쪽",
+            "뜻",
+            "먼저 볼 곳"
+          ],
+          "rows": [
+            [
+              "500",
+              "앱",
+              "앱 코드에서 처리 못 한 오류",
+              "앱 로그 (requestId로 검색)"
+            ],
+            [
+              "502 Bad Gateway",
+              "프록시",
+              "뒤쪽에 연결 못 함 또는 이상한 응답",
+              "백엔드 프로세스 생존, 포트, keep-alive 시간"
+            ],
+            [
+              "503 Service Unavailable",
+              "프록시 또는 앱",
+              "보낼 대상이 없음 / 일부러 거절",
+              "Endpoint 목록, readiness, 점검 모드"
+            ],
+            [
+              "504 Gateway Timeout",
+              "프록시",
+              "뒤쪽이 정해진 시간 안에 응답 안 함",
+              "느린 쿼리, 외부 API, 프록시 timeout 값"
+            ]
+          ]
+        },
+        "notes": [
+          "누가 만들었는지 가르는 단서: 응답 본문 모양(nginx 기본 HTML인지, 우리 앱 JSON인지), 응답 헤더(Server: nginx, 앱이 붙이는 X-Request-Id 유무), 프록시 로그와 앱 로그 양쪽에 요청이 남았는지.",
+          "K8s 과정의 Envoy Gateway에서 Service 대상이 없을 때 503, backendRef가 잘못됐을 때 500/503이 났던 것도 모두 ‘프록시가 만든 응답’입니다."
+        ]
+      },
+      {
+        "title": "실습: nginx 앞에 두고 라우팅과 오류 만들기",
+        "lead": "nginx(리버스 프록시) 뒤에 백엔드 a, b를 두고 Host·경로별 라우팅과 502·503·504를 직접 만듭니다.",
+        "kind": "LAB",
+        "code": "# network-server/labs/net 폴더에서\nsh certs.sh               # 처음 한 번 (4주차 TLS용 인증서. nginx 시작에 필요)\ndocker compose up -d\n\ncurl -s -H \"Host: a.local\" localhost:8080/            # → backend a\ncurl -s -H \"Host: a.local\" localhost:8080/api/users   # → backend b (경로 규칙)\ncurl -s -H \"Host: b.local\" localhost:8080/            # → backend b (Host 규칙)\ncurl -s localhost:8080/                               # → 404 (맞는 Host 없음)\n\ncurl -s -o /dev/null -w \"%{http_code}\\n\" localhost:8080/down              # 502\ncurl -s -o /dev/null -w \"%{http_code}\\n\" localhost:8080/maintenance       # 503\ncurl -s -o /dev/null -w \"%{http_code}\\n\" -H \"Host: a.local\" \"localhost:8080/?delay=3000\"  # 504\n\ndocker compose logs proxy | tail -5    # nginx가 남긴 upstream 오류",
+        "file": "net/nginx.conf",
+        "notes": [
+          "nginx.conf에서 server_name이 Host 규칙, location이 경로 규칙입니다. Ingress의 host·path, HTTPRoute의 hostnames·matches와 같은 일을 합니다.",
+          "/down은 아무도 listen하지 않는 포트로 보내서 연결 거부 → 502, ?delay=3000은 백엔드가 3초 뒤 응답하는데 proxy_read_timeout이 2초라서 504가 됩니다. 504일 때도 백엔드 a는 결국 응답을 만들었다는 점(로그)에 주목하세요. 프록시만 기다리지 않았을 뿐입니다.",
+          "응답 JSON의 host 값과 X-Backend 헤더(curl -i)로 어느 백엔드가 응답했는지 확인합니다."
+        ],
+        "expected": "a.local/ → a, a.local/api/ → b, b.local → b, 알 수 없는 Host → 404 JSON. 상태 코드는 순서대로 502, 503, 504.",
+        "trouble": "nginx 컨테이너가 바로 종료되면 certs 폴더가 없는 것입니다. sh certs.sh를 먼저 실행하세요(openssl 필요). 8080이 사용 중이면 compose.yaml의 \"8080:80\" 왼쪽 숫자를 바꿉니다."
+      },
+      {
+        "title": "프록시 뒤에서 원래 요청 정보 알기",
+        "lead": "앱이 받는 연결의 상대는 사용자가 아니라 프록시입니다. 원래 정보는 X-Forwarded-* 헤더로 전달됩니다.",
+        "table": {
+          "headers": [
+            "헤더",
+            "담긴 값",
+            "앱에서 쓰는 곳"
+          ],
+          "rows": [
+            [
+              "X-Forwarded-For",
+              "원래 클라이언트 IP (프록시를 거칠 때마다 뒤에 추가)",
+              "접근 로그, rate limit, 부정 사용 탐지"
+            ],
+            [
+              "X-Forwarded-Proto",
+              "원래 요청이 http였는지 https였는지",
+              "리다이렉트 URL, Secure 쿠키 판단"
+            ],
+            [
+              "X-Forwarded-Host",
+              "원래 Host",
+              "절대 URL 생성"
+            ],
+            [
+              "Forwarded (표준)",
+              "위 정보를 하나로 합친 표준 헤더",
+              "지원하는 프록시·프레임워크에서"
+            ]
+          ]
+        },
+        "notes": [
+          "실습 응답의 socketPeer는 nginx 컨테이너 주소, xForwardedFor는 실제 curl을 보낸 쪽 주소입니다. 둘이 다르다는 것을 확인하세요.",
+          "이 헤더는 아무나 붙여서 보낼 수 있습니다. 신뢰할 수 있는 프록시가 붙인 값만 믿도록 프레임워크에 설정합니다(Express의 trust proxy 등). 그렇지 않으면 X-Forwarded-For를 위조해 rate limit을 피할 수 있습니다.",
+          "자주 만나는 버그: TLS를 프록시에서 풀고 앱에는 http로 전달하는데, 앱이 X-Forwarded-Proto를 보지 않아 ‘https로 가세요’ 리다이렉트를 계속 보내는 무한 루프."
+        ]
+      },
+      {
+        "title": "a.local의 화면은 잘 뜨는데 /api 요청만 가끔 504입니다. DNS를 먼저 고쳐야 할까요?",
+        "lead": "먼저 자신의 말로 답하고, 해설을 열어 비교해 보세요.",
+        "kind": "CHECK YOUR UNDERSTANDING",
+        "answer": "아닙니다. 화면이 뜬다는 것은 DNS·연결·프록시까지는 정상이라는 뜻입니다. 504는 프록시가 /api 백엔드의 응답을 기다리다 시간을 넘긴 것이므로, 백엔드의 느린 처리(쿼리·외부 호출·과부하)와 프록시 timeout 설정을 봅니다. 백엔드 로그에 같은 요청이 늦게라도 처리된 기록이 있는지 확인하면 범위가 좁혀집니다.",
+        "notes": []
+      }
+    ],
+    "track": "basic"
+  },
+  {
+    "id": "04",
+    "short": "프록시 · LB · TLS",
+    "title": "Service는 L4, Ingress는 L7",
+    "description": "리버스 프록시와 로드밸런서, TLS와 SNI를 실습하고 K8s 네트워크 리소스와 연결합니다.",
+    "type": "개념 + 실습 + 과제",
+    "part": "PART 1 · 네트워크",
+    "sources": [
+      [
+        "MDN · 프록시 서버와 터널링",
+        "https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Proxy_servers_and_tunneling"
+      ],
+      [
+        "MDN · CORS",
+        "https://developer.mozilla.org/ko/docs/Web/HTTP/Guides/CORS"
+      ],
+      [
+        "Let's Encrypt · 동작 방식",
+        "https://letsencrypt.org/how-it-works/"
+      ],
+      [
+        "Kubernetes · Service",
+        "https://kubernetes.io/docs/concepts/services-networking/service/"
+      ]
+    ],
+    "slides": [
+      {
+        "title": "포워드 프록시와 리버스 프록시",
+        "lead": "둘 다 ‘중간에서 대신 전달’하지만, 누구를 대신하느냐가 다릅니다.",
+        "table": {
+          "headers": [
+            "",
+            "포워드 프록시",
+            "리버스 프록시"
+          ],
+          "rows": [
+            [
+              "누구 편",
+              "클라이언트 (사내 PC들)",
+              "서버 (우리 서비스)"
+            ],
+            [
+              "클라이언트가 아는가",
+              "설정해서 일부러 씀",
+              "모름. 그냥 서버라고 생각함"
+            ],
+            [
+              "하는 일",
+              "외부 접속 통제·캐시",
+              "라우팅, TLS 종료, 부하 분산, 압축, 캐시, 인증 앞단 처리"
+            ],
+            [
+              "예",
+              "회사 인터넷 프록시",
+              "nginx, Envoy, CDN, 클라우드 LB, Ingress Controller"
+            ]
+          ]
+        },
+        "notes": [
+          "이 과정에서 ‘프록시’라고 하면 대부분 리버스 프록시입니다. 3주차 실습의 nginx, K8s 과정의 Envoy Gateway가 모두 리버스 프록시입니다.",
+          "FE 개발 서버의 proxy 설정(Vite server.proxy, Next rewrites)도 리버스 프록시입니다. 브라우저는 localhost:5173만 알고, 개발 서버가 /api 요청을 실제 API로 대신 전달합니다."
+        ]
+      },
+      {
+        "title": "L4 로드밸런서와 L7 로드밸런서",
+        "lead": "무엇을 보고 나누느냐에 따라 할 수 있는 일이 정해집니다.",
+        "table": {
+          "headers": [
+            "",
+            "L4",
+            "L7"
+          ],
+          "rows": [
+            [
+              "보는 정보",
+              "IP, 포트 (연결)",
+              "Host, 경로, 헤더, 쿠키 (요청)"
+            ],
+            [
+              "나누는 단위",
+              "연결",
+              "요청"
+            ],
+            [
+              "할 수 있는 일",
+              "빠른 전달, TLS는 그대로 통과 가능",
+              "경로 라우팅, 가중치 분할, 재시도, 헤더 추가, TLS 종료"
+            ],
+            [
+              "예",
+              "K8s Service, AWS NLB",
+              "nginx, Envoy, K8s Ingress·Gateway, AWS ALB"
+            ]
+          ]
+        },
+        "notes": [
+          "실제 구성은 보통 둘을 겹칩니다. 클라우드 L4 LB → Ingress Controller(L7) Pod들 → Service(L4) → 앱 Pod. K8s 과정 7주차에서 Envoy 프록시 Service를 찾아 포트 포워딩했던 것이 이 구조의 가운데 부분입니다.",
+          "L7은 요청 내용을 보므로 기능이 많지만, HTTPS라면 암호를 풀어야(TLS 종료) 내용을 볼 수 있습니다. 그래서 L7 프록시가 인증서를 가지고 있습니다."
+        ]
+      },
+      {
+        "title": "실습: 라운드 로빈을 관찰하면 생기는 의문",
+        "lead": "백엔드 a, b를 번갈아 쓰는 규칙(/lb)인데, 결과가 이상하게 보일 수 있습니다.",
+        "kind": "LAB",
+        "code": "# 3주차 compose가 떠 있는 상태에서\nfor i in 1 2 3 4; do curl -s localhost:8080/lb | grep backend; done\n\n# 한 번의 curl로 4개 요청 (한 연결)\ncurl -s localhost:8080/lb localhost:8080/lb localhost:8080/lb localhost:8080/lb | grep backend\n\n# 20번 보내고 개수 세기\nfor i in $(seq 1 20); do curl -s localhost:8080/lb | grep -o '\"backend\": \"[ab]\"'; done | sort | uniq -c",
+        "notes": [
+          "첫 명령에서 a만 계속 나올 수 있습니다. nginx는 CPU 수만큼 worker 프로세스를 띄우고 각 worker가 자기만의 라운드 로빈 순서를 가집니다. 새 연결마다 다른 worker가 받으면 각자 ‘첫 번째’인 a를 고릅니다.",
+          "한 연결에 4개를 보내면 같은 worker가 처리하므로 a, b, a, b로 번갈아 나옵니다. 20번 보내서 세면 전체적으로는 반반에 가깝습니다. ‘분산 알고리즘’과 ‘관찰 방법’을 함께 생각해야 한다는 예입니다.",
+          "이것은 L7 프록시라서 한 연결 안에서도 요청마다 대상을 다시 고른다는 점이 2주차의 L4와 다릅니다."
+        ],
+        "expected": "개별 curl은 a에 치우쳐 보일 수 있고, 한 연결 4건은 a·b 번갈아, 20건 집계는 약 10:10."
+      },
+      {
+        "title": "TLS가 해 주는 세 가지",
+        "lead": "HTTPS의 S는 암호화만이 아닙니다. ‘정말 그 서버인가’를 확인하는 일이 더 중요합니다.",
+        "cards": [
+          [
+            "암호화",
+            "중간에서 내용을 볼 수 없음 (공용 와이파이, 통신사, 프록시)."
+          ],
+          [
+            "무결성",
+            "중간에서 내용을 바꾸면 알아챔."
+          ],
+          [
+            "서버 인증",
+            "인증서로 ‘이 도메인의 주인이 맞다’를 신뢰하는 기관(CA)이 보증."
+          ]
+        ],
+        "notes": [
+          "인증서에는 이 인증서를 쓸 수 있는 도메인 목록(SAN), 유효 기간, 발급 기관이 들어 있습니다. 브라우저는 ‘사이트 인증서 → 중간 인증서 → 브라우저가 이미 아는 루트 CA’로 이어지는 체인을 확인합니다. 중간 인증서를 빠뜨리고 배포하면 일부 클라이언트에서만 오류가 납니다.",
+          "인증서는 만료됩니다(Let's Encrypt는 90일). 운영에서는 자동 갱신이 필수이고, K8s에서는 cert-manager가 이 일을 맡는 경우가 많습니다. 만료 장애는 생각보다 흔합니다."
+        ]
+      },
+      {
+        "title": "SNI와 TLS 종료",
+        "lead": "IP 하나에 여러 도메인의 HTTPS를 받으려면, 암호를 풀기 전에 ‘어느 도메인인지’ 알아야 합니다.",
+        "flow": [
+          "브라우저: ClientHello (SNI = a.local)",
+          "프록시: a.local 인증서 선택",
+          "TLS 종료 (암호 해제)",
+          "Host·경로로 라우팅",
+          "백엔드: HTTP + X-Forwarded-Proto: https"
+        ],
+        "notes": [
+          "SNI(Server Name Indication)는 TLS 시작 메시지에 담긴 도메인 이름입니다. 프록시는 이것을 보고 인증서를 고릅니다. HTTP의 Host 헤더는 암호를 푼 뒤에야 보이므로 인증서 선택에는 쓸 수 없습니다.",
+          "TLS 종료(termination)는 프록시에서 암호를 풀고 뒤쪽에는 평문 HTTP로 보내는 구성입니다. 클러스터 내부까지 암호화가 필요하면 다시 암호화하거나(re-encrypt), 서비스 메시의 mTLS를 씁니다.",
+          "K8s에서는 Ingress의 tls.secretName, Gateway Listener의 certificateRefs가 ‘이 도메인에는 이 인증서’라는 설정입니다(K8s 과정 7주차)."
+        ]
+      },
+      {
+        "title": "실습: 도메인마다 다른 인증서 받기",
+        "lead": "같은 주소:포트(127.0.0.1:8443)로 접속하면서 SNI만 바꿔, 서로 다른 인증서가 오는지 확인합니다.",
+        "kind": "LAB",
+        "code": "# 인증서 내용 보기 (CN과 SAN)\nopenssl x509 -in certs/a.local.pem -noout -subject -ext subjectAltName\n\n# SNI를 바꿔 가며 서버가 주는 인증서 확인\necho | openssl s_client -connect 127.0.0.1:8443 -servername a.local 2>/dev/null | grep subject=\necho | openssl s_client -connect 127.0.0.1:8443 -servername b.local 2>/dev/null | grep subject=\n\n# hosts 파일 없이 이름으로 HTTPS 요청 (실습 인증서를 신뢰 대상으로 지정)\ncurl -s --resolve b.local:8443:127.0.0.1 --cacert certs/b.local.pem https://b.local:8443/",
+        "file": "net/certs.sh",
+        "notes": [
+          "--resolve는 ‘b.local:8443은 127.0.0.1로 가라’는 일회성 DNS 대체입니다. curl은 SNI와 Host 헤더에 b.local을 넣고, 인증서의 도메인도 b.local인지 확인합니다.",
+          "--cacert 없이 접속하면 ‘self-signed certificate’ 오류가 납니다. 실습 인증서는 아무 CA도 보증하지 않기 때문입니다. -k(검증 생략)로 넘어갈 수 있지만, 운영 코드에서 검증을 끄는 것은 TLS의 세 번째 기능(서버 인증)을 버리는 일입니다.",
+          "응답의 xForwardedProto가 https인지 확인하세요. 백엔드는 http로 받았지만, 원래 요청이 https였다는 것을 헤더로 압니다."
+        ],
+        "expected": "a.local은 subject=CN=a.local, b.local은 subject=CN=b.local 인증서를 받습니다. curl 응답의 backend는 b, xForwardedProto는 https.",
+        "trouble": "openssl 출력 형식은 버전마다 조금 다릅니다(subject=CN = a.local 등). LibreSSL(macOS 기본)이어도 같은 명령이 동작합니다."
+      },
+      {
+        "title": "CORS는 브라우저가 지키고, 서버가 허락합니다",
+        "lead": "FE에서 늘 만나던 CORS 오류를 서버 쪽에서 보면, ‘다른 출처에 응답을 보여줘도 되는가’를 서버가 헤더로 답하는 규칙입니다.",
+        "table": {
+          "headers": [
+            "상황",
+            "서버가 할 일"
+          ],
+          "rows": [
+            [
+              "단순 GET (다른 출처)",
+              "Access-Control-Allow-Origin에 허용할 출처를 응답"
+            ],
+            [
+              "JSON POST·커스텀 헤더",
+              "브라우저가 먼저 OPTIONS(preflight)를 보냄 → Allow-Methods·Allow-Headers 응답"
+            ],
+            [
+              "쿠키 포함 요청",
+              "Allow-Credentials: true + Allow-Origin은 * 대신 정확한 출처"
+            ],
+            [
+              "같은 출처로 만들기",
+              "Ingress·프록시에서 /api를 같은 도메인 아래로 라우팅하면 CORS 자체가 필요 없음"
+            ]
+          ]
+        },
+        "notes": [
+          "CORS는 서버를 보호하는 장치가 아닙니다. curl이나 다른 서버는 CORS를 무시하고 요청할 수 있습니다. 브라우저 사용자를 보호하는 규칙이므로, API의 접근 제어는 인증·인가(9주차)로 따로 합니다.",
+          "Access-Control-Allow-Origin: *와 쿠키를 함께 쓸 수 없습니다. 요청의 Origin 헤더를 무조건 그대로 되돌려 주는 설정은 *보다 위험할 수 있으니 허용 목록과 비교합니다.",
+          "3주차 nginx 실습에서 a.local/api/를 b로 보낸 것처럼, 같은 도메인 아래에서 경로로 나누면 브라우저 입장에서는 같은 출처라 CORS가 필요 없습니다. 심화 S02의 Next.js BFF도 같은 이유를 가집니다."
+        ]
+      },
+      {
+        "title": "정리: K8s 네트워크 리소스를 다시 읽기",
+        "lead": "PART 1에서 배운 단어로 K8s 리소스를 한 줄씩 설명해 봅니다.",
+        "table": {
+          "headers": [
+            "K8s",
+            "PART 1의 개념",
+            "계층"
+          ],
+          "rows": [
+            [
+              "Pod IP",
+              "사설 IP (Pod CIDR). 클러스터 밖에서 직접 접근 불가",
+              "L3"
+            ],
+            [
+              "Service · ClusterIP",
+              "가상 IP + kube-proxy의 NAT 규칙. 연결 단위로 Pod 선택",
+              "L4"
+            ],
+            [
+              "NodePort · LoadBalancer",
+              "바깥 주소:포트 → 안쪽 Pod로 바꾸는 NAT·L4 LB",
+              "L4"
+            ],
+            [
+              "CoreDNS",
+              "클러스터 안 DNS. Service 이름 → ClusterIP",
+              "-"
+            ],
+            [
+              "Ingress · Gateway/HTTPRoute",
+              "리버스 프록시 규칙. Host·경로로 요청 단위 라우팅",
+              "L7"
+            ],
+            [
+              "TLS Secret · certificateRefs",
+              "도메인별 인증서. SNI로 선택, 프록시에서 TLS 종료",
+              "L7 앞단"
+            ]
+          ]
+        },
+        "notes": [
+          "K8s 과정을 듣지 않았다면 이 표는 ‘나중에 K8s를 만나면 이렇게 읽으면 된다’는 지도입니다. 다음 주부터 PART 2로 넘어가 서버 코드 안으로 들어갑니다.",
+          "중간 과제 1은 이 표의 오른쪽 개념들을 직접 구성한 프록시 환경에서 증거로 보여주는 과제입니다."
+        ]
+      },
+      {
+        "title": "Service(ClusterIP)에 ‘/api는 api Pod로, /는 web Pod로’ 같은 규칙을 넣을 수 없는 이유는 무엇일까요?",
+        "lead": "먼저 자신의 말로 답하고, 해설을 열어 비교해 보세요.",
+        "kind": "CHECK YOUR UNDERSTANDING",
+        "answer": "Service는 L4라서 IP와 포트만 보고 연결을 전달합니다. 경로(/api)는 HTTP 요청 안에 있는 L7 정보이므로 Service는 볼 수 없습니다. 경로·Host로 나누려면 HTTP를 해석하는 L7 프록시(Ingress, Gateway API의 HTTPRoute)가 필요합니다. HTTPS라면 그 프록시가 TLS를 종료해야 경로를 볼 수 있습니다.",
+        "notes": []
+      },
+      {
+        "title": "중간 과제 1 · 요청 한 번의 여정 보고서",
+        "lead": "직접 구성한 프록시 환경에서 요청 경로를 설계하고, 오류를 만들고, 누가 만든 오류인지 증거로 설명합니다.",
+        "kind": "ASSIGNMENT · 150분 권장",
+        "bullets": [
+          "compose.yaml에 백엔드 c를 추가하고 nginx.conf에 c.local Host 규칙을 만드세요. 또한 a.local의 /admin/ 경로는 c로 가게 하세요.",
+          "502, 503, 504를 각각 재현하고, 각각 누가 만든 응답인지 증거(응답 본문·헤더, docker compose logs proxy, 백엔드 로그) 두 가지 이상으로 설명하세요.",
+          "브라우저 → DNS → TCP → TLS → HTTP → 프록시 → 백엔드 흐름도를 그리고, 각 단계를 K8s 리소스(CoreDNS, Service, Ingress/Gateway, TLS Secret)에 대응시킨 표를 만드세요."
+        ],
+        "callout": "150분 권장 · 상세 요구사항·시간 배분·제출물·평가 기준은 아래 과제 안내에서 확인하세요.",
+        "notes": [
+          "정답 설정을 찾기보다, 내가 만든 설정이 왜 그렇게 동작하는지 출력으로 설명하는 과제입니다. 막히면 아래 힌트를 열어 보세요."
+        ],
+        "assignment": {
+          "chapter": "04",
+          "id": "midterm-1",
+          "title": "중간 과제 1 · 요청 한 번의 여정 보고서",
+          "duration": "150분 권장",
+          "lead": "직접 구성한 프록시 환경에서 요청 경로를 설계하고, 오류를 만들고, 누가 만든 오류인지 증거로 설명합니다.",
+          "prerequisites": [
+            "1~4주차 완료. Docker Desktop 실행, network-server/labs/net의 compose 실습이 한 번 동작한 상태. 이미지 다운로드 시간은 과제 시간에 포함하지 않습니다.",
+            "labs/net 폴더를 hw1 폴더로 복사해서 진행합니다. 원본 파일은 수업 실습용으로 그대로 둡니다."
+          ],
+          "requirements": [
+            "compose.yaml에 백엔드 c를 추가하고 nginx.conf에 c.local Host 규칙을 만드세요. 또한 a.local의 /admin/ 경로는 c로 가게 하세요.",
+            "Host 3개(a.local, b.local, c.local)와 경로 2개(/, /api/ 또는 /admin/)의 조합 6가지 이상을 호출하고, 어느 백엔드가 응답했는지 표로 정리하세요. 근거로 응답의 backend 값이나 X-Backend 헤더를 남깁니다.",
+            "502, 503, 504를 각각 재현하고, 각각 누가 만든 응답인지 증거(응답 본문·헤더, docker compose logs proxy, 백엔드 로그) 두 가지 이상으로 설명하세요.",
+            "c.local 인증서를 만들어 HTTPS로 접속하세요. openssl s_client -servername으로 a.local과 c.local이 서로 다른 인증서를 받는다는 것을 보이고, SNI가 무엇을 해결하는지 3문장 이내로 쓰세요.",
+            "keepalive.mjs로 ‘한 연결에 여러 요청’과 ‘요청마다 새 연결’을 각각 기록하고, L4 로드밸런서에서 이 차이가 어떤 쏠림을 만드는지 설명하세요.",
+            "브라우저 → DNS → TCP → TLS → HTTP → 프록시 → 백엔드 흐름도를 그리고, 각 단계를 K8s 리소스(CoreDNS, Service, Ingress/Gateway, TLS Secret)에 대응시킨 표를 만드세요."
+          ],
+          "schedule": [
+            [
+              "0~20분",
+              "라우팅 설계와 파일 복사"
+            ],
+            [
+              "20~55분",
+              "c 백엔드·Host·경로 규칙 추가, 6가지 호출 표"
+            ],
+            [
+              "55~90분",
+              "502·503·504 재현과 증거 수집"
+            ],
+            [
+              "90~115분",
+              "c.local 인증서와 SNI 확인"
+            ],
+            [
+              "115~130분",
+              "keep-alive 관찰"
+            ],
+            [
+              "130~150분",
+              "흐름도·K8s 대응표·보고서 정리"
+            ]
+          ],
+          "deliverables": [
+            "hw1/ 폴더: compose.yaml, nginx.conf, certs.sh (생성된 인증서·키는 제출하지 않음)",
+            "REPORT.md: 라우팅 결과표, 5xx 3종 재현 명령·증거·원인 설명, SNI 설명, keep-alive 관찰 기록",
+            "journey.png 또는 journey.md: 요청 흐름도와 K8s 리소스 대응표"
+          ],
+          "criteria": [
+            [
+              "라우팅 구성",
+              "25점",
+              "Host·경로 규칙이 의도대로 동작하고 6가지 조합의 결과표와 근거가 있음"
+            ],
+            [
+              "오류 출처 판별",
+              "25점",
+              "502·503·504를 재현하고 각각 생성 주체를 증거 두 가지 이상으로 설명"
+            ],
+            [
+              "TLS·SNI",
+              "20점",
+              "c.local HTTPS 접속, 도메인별 다른 인증서 증거, SNI 역할 설명"
+            ],
+            [
+              "연결 이해",
+              "15점",
+              "연결과 요청의 차이 관찰, L4 분산 쏠림과의 관계 설명"
+            ],
+            [
+              "흐름과 매핑",
+              "15점",
+              "흐름도 단계가 빠짐없고 K8s 리소스 대응이 정확함"
+            ]
+          ],
+          "hints": [
+            "nginx 설정을 바꾼 뒤에는 docker compose restart proxy 또는 docker compose exec proxy nginx -s reload로 반영합니다. 문법 확인은 docker compose exec proxy nginx -t.",
+            "location /admin/은 location / 보다 구체적이므로 먼저 매칭됩니다. 결과가 이상하면 curl -i로 X-Backend 헤더부터 확인하세요.",
+            "certs.sh의 for host in 목록에 c.local을 추가하면 됩니다. curl은 --resolve c.local:8443:127.0.0.1 --cacert certs/c.local.pem 조합으로 hosts 파일 없이 테스트할 수 있습니다.",
+            "503은 nginx가 직접 만든 것(return 503)과 앱이 보낸 것(?status=503)을 둘 다 만들 수 있습니다. 둘을 어떻게 구분하는지 보여주면 좋습니다."
+          ],
+          "check": "완료 기준: 제출 폴더만으로 docker compose up 후 같은 결과를 재현할 수 있고, 각 오류의 출처를 증거로 설명합니다. 과제 후 docker compose down으로 정리합니다."
+        }
+      }
+    ],
+    "track": "basic"
+  },
+  {
+    "id": "05",
+    "short": "서버 프로그래밍 첫걸음",
+    "title": "오래 살아 있는 프로그램",
+    "description": "Node.js 실행 모델과 요청 처리 흐름, 설정·로그를 실습 앱 코드로 읽습니다.",
+    "type": "개념 + 코드 읽기",
+    "part": "PART 2 · 서버 기본기",
+    "sources": [
+      [
+        "Node.js 이벤트 루프",
+        "https://nodejs.org/en/learn/asynchronous-work/event-loop-timers-and-nexttick"
+      ],
+      [
+        "Node.js 이벤트 루프를 막지 않기",
+        "https://nodejs.org/en/learn/asynchronous-work/dont-block-the-event-loop"
+      ],
+      [
+        "The Twelve-Factor App · Config",
+        "https://12factor.net/config"
+      ],
+      [
+        "Node.js TypeScript 실행",
+        "https://nodejs.org/api/typescript.html"
+      ]
+    ],
+    "slides": [
+      {
+        "title": "FE 개발자가 서버에서 새로 신경 쓸 네 가지",
+        "lead": "브라우저 탭은 한 사람이 잠깐 쓰고 닫습니다. 서버 프로세스는 여러 사람이 몇 주 동안 함께 씁니다.",
+        "cards": [
+          [
+            "오래 산다",
+            "작은 메모리 누수도 며칠이면 쌓입니다. 재시작 없이 계속 돌아가는 것이 기본입니다."
+          ],
+          [
+            "모두가 공유한다",
+            "모듈 최상단 변수는 모든 사용자 요청이 함께 씁니다. 사용자별 상태를 거기 두면 섞입니다."
+          ],
+          [
+            "입력을 믿지 않는다",
+            "브라우저 검증은 편의 기능일 뿐, 요청은 curl로 아무 값이나 보낼 수 있습니다."
+          ],
+          [
+            "실패가 기본이다",
+            "DB·네트워크·외부 API는 언젠가 느려지거나 끊깁니다. 타임아웃·재시도·오류 응답을 설계합니다."
+          ]
+        ],
+        "notes": [
+          "PART 2부터는 labs/app의 주문 API를 계속 사용합니다. 상품 조회, 회원가입·로그인, 주문(재고 차감)이 있는 작은 쇼핑 API입니다. 처음부터 만들기보다 완성된 코드를 읽고, 주차마다 일부를 바꾸거나 일부러 망가뜨려 봅니다.",
+          "언어는 TypeScript입니다. Node.js 22.6 이상의 타입 제거(--experimental-strip-types) 기능으로 별도 빌드 없이 .ts를 바로 실행합니다. 그래서 enum·namespace처럼 런타임 코드가 생기는 문법은 쓰지 않습니다."
+        ]
+      },
+      {
+        "title": "Node.js는 한 줄로 서서 빠르게 처리합니다",
+        "lead": "JS 코드는 한 스레드(이벤트 루프)에서 실행됩니다. 기다리는 일(I/O)은 맡겨 두고 다음 요청으로 넘어갑니다.",
+        "table": {
+          "headers": [
+            "",
+            "요청마다 스레드 (예: 전통적인 Java 서버)",
+            "이벤트 루프 (Node.js)"
+          ],
+          "rows": [
+            [
+              "동시 처리 방식",
+              "요청마다 스레드 하나",
+              "한 스레드가 여러 요청을 번갈아"
+            ],
+            [
+              "DB 응답 기다리는 동안",
+              "그 스레드는 대기",
+              "다른 요청 처리"
+            ],
+            [
+              "무거운 계산",
+              "그 요청만 느려짐",
+              "모든 요청이 멈춤"
+            ],
+            [
+              "주의할 점",
+              "스레드 수·메모리",
+              "동기 CPU 작업으로 루프를 막지 않기"
+            ]
+          ]
+        },
+        "notes": [
+          "fetch, DB 쿼리, 파일 읽기처럼 기다리는 작업은 await하는 동안 이벤트 루프가 다른 요청을 처리합니다. 반대로 큰 JSON 파싱, 동기 암호화, 무한 루프처럼 CPU를 계속 쓰는 코드는 그동안 서버 전체를 멈춥니다. 13주차에 k6로 이 차이를 숫자로 확인합니다.",
+          "일부 작업(파일 시스템, dns.lookup, crypto의 scrypt·pbkdf2 등)은 libuv의 스레드 풀(기본 4개)에서 실행됩니다. 로그인(비밀번호 해시)이 몰리면 이 풀이 병목이 될 수 있습니다(심화 S01)."
+        ]
+      },
+      {
+        "title": "실습: 주문 API 띄우기",
+        "lead": "PostgreSQL과 Redis를 Docker로 띄우고, 마이그레이션을 적용한 뒤 서버를 실행합니다.",
+        "kind": "LAB",
+        "code": "# network-server/labs/app 폴더에서\nnpm install\ndocker compose up -d        # PostgreSQL 17 + Redis 7\nnpm run migrate             # 테이블 생성 + 상품 50개\nnpm start                   # http://localhost:3000\n\n# 다른 터미널에서\ncurl -s localhost:3000/healthz\ncurl -s localhost:3000/readyz\ncurl -s 'localhost:3000/products?limit=3'",
+        "file": "app/README.md",
+        "notes": [
+          "서버 터미널에 한 줄짜리 JSON 로그가 찍힙니다. listening 로그의 host가 0.0.0.0인 것을 확인하세요(1주차).",
+          "/healthz는 ‘프로세스가 살아 있다’, /readyz는 ‘DB까지 연결되어 요청을 받을 준비가 됐다’를 뜻합니다. 12주차에 K8s Probe와 연결합니다.",
+          "5432(PostgreSQL)나 6379(Redis), 3000이 이미 사용 중이면 compose.yaml의 왼쪽 포트와 .env.example을 참고해 DATABASE_URL·REDIS_URL·PORT 환경 변수를 맞춥니다."
+        ],
+        "expected": "healthz → {\"ok\":true}, readyz → {\"ok\":true,\"redis\":true}, products → items 3개와 nextCursor.",
+        "trouble": "npm start에서 ‘--experimental-strip-types’ 관련 오류가 나면 node -v가 22.6 이상인지 확인합니다. readyz가 500이면 docker compose ps로 db가 healthy인지, npm run migrate를 실행했는지 봅니다."
+      },
+      {
+        "title": "요청 하나가 처리되는 흐름",
+        "lead": "src/server.ts의 요청 처리 함수를 위에서 아래로 따라가 봅니다.",
+        "flow": [
+          "요청 도착",
+          "requestId 부여",
+          "router.match (경로·메서드)",
+          "handler 실행 (검증 → DB)",
+          "JSON 응답 / 에러 변환",
+          "finish: 로그·메트릭 기록"
+        ],
+        "file": "app/src/server.ts",
+        "notes": [
+          "에러 처리 위치를 보세요. 핸들러가 HttpError를 던지면 그 상태 코드와 code로 응답하고, 그 밖의 예외는 500과 함께 requestId만 돌려줍니다. 내부 오류 내용(스택, SQL)은 로그에만 남기고 응답에는 넣지 않습니다.",
+          "res.on('finish')는 응답이 다 나간 뒤 실행됩니다. 여기서 처리 시간과 상태 코드를 로그·메트릭에 기록합니다. 12주차 /metrics의 재료입니다.",
+          "Express·Fastify·NestJS·Hono 같은 프레임워크는 이 흐름(라우팅, 본문 파싱, 에러 처리, 미들웨어)을 대신 제공합니다. 실습 앱은 프레임워크가 해 주는 일을 눈으로 보기 위해 node:http로 직접 작게 만들었습니다."
+        ]
+      },
+      {
+        "title": "라우터와 미들웨어를 직접 읽기",
+        "lead": "src/http.ts의 Router는 ‘경로 패턴 → 정규식’으로 바꿔 두고, 요청이 오면 순서대로 맞춰 봅니다.",
+        "code": "r.add('GET', '/products/:id', async ctx => { ... })\n//  '/products/:id'  →  /^\\/products\\/([^/]+)$/   keys = ['id']\n//  GET /products/7  →  ctx.params = { id: '7' }\n\n// 경로는 맞는데 메서드가 다르면 405, 경로가 없으면 404\nconst m = router.match(req.method, url.pathname);\nif (m === 'method') throw new HttpError(405, ...);\nif (!m) throw new HttpError(404, ...);",
+        "file": "app/src/http.ts",
+        "notes": [
+          "미들웨어는 ‘모든 요청 앞뒤에 공통으로 하는 일’입니다. 이 앱에서는 server.ts의 requestId 부여, finish 로그가 그 역할을 합니다. 인증은 핸들러 안에서 authenticate()를 호출하는 방식으로 명시적으로 넣었습니다(9주차).",
+          "Next.js의 app/api/**/route.ts도 같은 구조입니다. 파일 경로가 라우트 패턴이 되고, export한 GET·POST 함수가 핸들러입니다(심화 S02)."
+        ]
+      },
+      {
+        "title": "설정은 코드 밖에서, 시작할 때 검증",
+        "lead": "DB 주소·포트·비밀값은 환경 변수로 받습니다. 잘못된 값이면 요청을 받기 전에 바로 실패합니다.",
+        "code": "// src/config.ts\nconst orderMode = required('ORDER_MODE', 'safe');\nif (orderMode !== 'safe' && orderMode !== 'naive')\n  throw new Error('ORDER_MODE는 safe 또는 naive');\n\n// 실행할 때 바꾸기\nPORT=3100 ORDER_MODE=naive npm start",
+        "file": "app/src/config.ts",
+        "notes": [
+          "같은 코드(이미지)를 개발·스테이징·운영에 그대로 쓰고 설정만 바꾸는 것이 원칙입니다. K8s에서는 ConfigMap·Secret이 이 환경 변수를 넣어 줍니다(K8s 과정 4주차).",
+          "FE의 import.meta.env·NEXT_PUBLIC_ 값은 빌드할 때 번들에 박힙니다. 서버의 process.env는 실행할 때 읽습니다. 그래서 서버 설정은 재빌드 없이 바꿀 수 있고, 반대로 비밀값을 NEXT_PUBLIC_로 만들면 브라우저에 그대로 노출됩니다.",
+          "시작 시 검증(fail fast)은 ‘잘못된 설정으로 떠서 일부 요청만 이상하게 실패하는’ 상황을 막습니다. 운영에서는 이것이 훨씬 찾기 어렵습니다."
+        ]
+      },
+      {
+        "title": "로그는 사람이 아니라 기계가 읽습니다",
+        "lead": "한 줄에 JSON 하나. 로그 수집기가 필드로 검색·집계할 수 있게 남깁니다.",
+        "code": "{\"time\":\"…\",\"level\":\"info\",\"event\":\"request\",\"requestId\":\"8f1c…\",\n \"method\":\"POST\",\"path\":\"/orders\",\"route\":\"/orders\",\"status\":409,\"ms\":12}\n\n# 요청 ID를 직접 지정해 보내고 로그에서 찾기\ncurl -s -H 'X-Request-Id: my-test-001' localhost:3000/products/999\n# 서버 터미널에서 my-test-001이 들어간 줄 확인",
+        "file": "app/src/log.ts",
+        "notes": [
+          "requestId는 오류 응답 본문과 X-Request-Id 응답 헤더에도 들어갑니다. 사용자가 ‘오류가 났어요’라고 하면 이 값 하나로 서버 로그를 찾을 수 있습니다. 프록시가 이미 X-Request-Id를 붙였다면 그 값을 이어 씁니다.",
+          "로그에 비밀번호, 세션 ID, 토큰, 카드 번호를 남기지 않습니다. 요청 본문 전체를 그대로 찍는 습관이 가장 흔한 유출 경로입니다.",
+          "path(/products/7)와 route(/products/:id)를 둘 다 남긴 이유: path는 개별 요청 추적용, route는 집계용입니다. 메트릭 라벨에 path를 쓰면 상품 수만큼 시계열이 생겨 모니터링 시스템이 버거워집니다."
+        ]
+      },
+      {
+        "title": "모듈 맨 위에 let visitCount = 0을 두고 GET /me에서 visitCount++를 하면 ‘사용자별 방문 수’가 될까요?",
+        "lead": "먼저 자신의 말로 답하고, 해설을 열어 비교해 보세요.",
+        "kind": "CHECK YOUR UNDERSTANDING",
+        "answer": "되지 않습니다. 모듈 변수는 모든 사용자의 요청이 함께 쓰므로 전체 방문 수가 되고, 서버를 재시작하면 0으로 돌아가며, Pod가 여러 개면 Pod마다 다른 값이 됩니다. 사용자별·영속적인 값은 DB나 Redis처럼 프로세스 밖 저장소에 사용자 ID를 키로 저장해야 합니다.",
+        "notes": []
+      }
+    ],
+    "track": "basic"
+  },
+  {
+    "id": "06",
+    "short": "API 설계",
+    "title": "FE가 쓰기 좋은 API는 서버도 지키기 쉽다",
+    "description": "리소스·메서드·상태 코드·에러 형식·페이지네이션·멱등성을 실습 앱 API로 익힙니다.",
+    "type": "개념 + 실습",
+    "part": "PART 2 · 서버 기본기",
+    "sources": [
+      [
+        "MDN · HTTP 요청 메서드",
+        "https://developer.mozilla.org/ko/docs/Web/HTTP/Reference/Methods"
+      ],
+      [
+        "RFC 9457 Problem Details",
+        "https://www.rfc-editor.org/rfc/rfc9457"
+      ],
+      [
+        "IETF · Idempotency-Key 헤더 초안",
+        "https://datatracker.ietf.org/doc/draft-ietf-httpapi-idempotency-key-header/"
+      ],
+      [
+        "OpenAPI 명세",
+        "https://spec.openapis.org/oas/latest.html"
+      ]
+    ],
+    "slides": [
+      {
+        "title": "리소스(명사)와 메서드(동사)로 나누기",
+        "lead": "URL에는 ‘무엇’을, 메서드에는 ‘어떻게’를 담습니다. 실습 앱의 엔드포인트입니다.",
+        "table": {
+          "headers": [
+            "메서드 + 경로",
+            "의미",
+            "성공 응답"
+          ],
+          "rows": [
+            [
+              "GET /products?limit=&cursor=",
+              "상품 목록",
+              "200 + items, nextCursor"
+            ],
+            [
+              "GET /products/:id",
+              "상품 하나",
+              "200 / 404"
+            ],
+            [
+              "PATCH /products/:id",
+              "상품 일부 수정 (관리자)",
+              "200 / 403 / 404"
+            ],
+            [
+              "POST /orders",
+              "주문 생성 (재고 차감)",
+              "201 / 409 재고 부족"
+            ],
+            [
+              "GET /orders",
+              "내 주문 목록",
+              "200"
+            ],
+            [
+              "POST /signup · /login · /logout",
+              "계정·세션 (동작 성격이 강해 동사 경로)",
+              "201 / 200"
+            ]
+          ]
+        },
+        "notes": [
+          "‘주문 취소’처럼 상태를 바꾸는 동작은 PATCH /orders/:id {status:'cancelled'}로 표현하거나 POST /orders/:id/cancel처럼 동작 경로로 만들 수 있습니다. 팀 안에서 한 가지로 일관되게 정하는 것이 더 중요합니다.",
+          "FE 화면 단위(GET /main-page-data)로 API를 만들면 화면이 바뀔 때마다 서버를 고쳐야 합니다. 화면 조합이 필요하면 BFF 계층에서 합치는 방법이 있습니다(심화 S02)."
+        ]
+      },
+      {
+        "title": "메서드의 약속: 안전함과 멱등성",
+        "lead": "프록시·브라우저·라이브러리는 이 약속을 믿고 재시도·캐시를 결정합니다.",
+        "table": {
+          "headers": [
+            "메서드",
+            "안전 (상태를 안 바꿈)",
+            "멱등 (여러 번 = 한 번)",
+            "자동 재시도해도 되나"
+          ],
+          "rows": [
+            [
+              "GET / HEAD",
+              "예",
+              "예",
+              "예"
+            ],
+            [
+              "PUT (전체 교체)",
+              "아니요",
+              "예",
+              "대체로 예"
+            ],
+            [
+              "DELETE",
+              "아니요",
+              "예",
+              "대체로 예"
+            ],
+            [
+              "PATCH",
+              "아니요",
+              "보장 안 됨",
+              "설계에 따라"
+            ],
+            [
+              "POST",
+              "아니요",
+              "아니요",
+              "아니요 (멱등 키가 있으면 가능)"
+            ]
+          ]
+        },
+        "notes": [
+          "GET으로 상태를 바꾸면 안 되는 이유: 브라우저 프리페치, 크롤러, 프록시 재시도가 아무 생각 없이 GET을 다시 보냅니다. ‘GET /orders/1/cancel’ 링크가 미리보기만으로 주문을 취소할 수 있습니다.",
+          "DELETE를 두 번 보내면 두 번째는 404일 수 있지만, ‘결과 상태(없음)’는 같으므로 멱등입니다. 멱등은 응답이 같다는 뜻이 아니라 서버 상태가 같다는 뜻입니다."
+        ]
+      },
+      {
+        "title": "에러 응답은 한 가지 모양으로",
+        "lead": "FE가 if문 하나로 처리할 수 있게, 모든 오류를 같은 구조로 돌려줍니다.",
+        "code": "HTTP/1.1 409 Conflict\nContent-Type: application/json\nX-Request-Id: 5b0e…\n\n{\n  \"error\": {\n    \"code\": \"out_of_stock\",          ← FE가 분기에 쓰는 고정 문자열\n    \"message\": \"재고가 부족합니다\",     ← 사람이 읽는 설명 (바뀔 수 있음)\n    \"requestId\": \"5b0e…\"             ← 문의·로그 추적용\n  }\n}",
+        "notes": [
+          "FE는 message 문자열이 아니라 code로 분기해야 합니다. 문구는 번역·수정될 수 있지만 code는 API 계약입니다.",
+          "표준 형식으로 RFC 9457(application/problem+json: type, title, status, detail)이 있습니다. 실습 앱은 단순한 자체 형식을 쓰지만, 새 프로젝트라면 표준을 검토해 볼 만합니다.",
+          "500 응답에 스택 트레이스나 SQL 오류 문구를 넣으면 공격자에게 내부 구조를 알려 줍니다. 상세는 로그로, 응답에는 requestId만."
+        ]
+      },
+      {
+        "title": "입력 검증은 경계에서 한 번, 빠짐없이",
+        "lead": "요청 본문은 JSON 파싱 → 모양 확인 → 값 범위 확인 순서로 검사합니다.",
+        "code": "// src/app.ts\nconst b = obj(await ctx.body());                     // 객체가 아니면 400\nconst productId = int(b.productId, 'productId', 1, Number.MAX_SAFE_INTEGER);\nconst quantity  = int(b.quantity,  'quantity',  1, 100);   // 범위 밖이면 422\n\n// readJson: 64KB 넘으면 413, JSON이 아니면 400",
+        "file": "app/src/app.ts",
+        "notes": [
+          "타입스크립트 타입은 컴파일할 때만 존재합니다. 실행 중에 들어오는 JSON은 아무 모양이나 될 수 있으므로 런타임 검증이 필요합니다. 실무에서는 zod·valibot 같은 스키마 라이브러리로 타입과 검증을 한 번에 정의하는 경우가 많습니다.",
+          "본문 크기 제한도 검증입니다. 제한이 없으면 큰 요청 하나로 서버 메모리를 채울 수 있습니다.",
+          "quantity 최대값 100처럼 ‘업무 규칙상 말이 되는 범위’를 정해 두면, 버그나 악의적인 요청이 DB까지 가기 전에 걸러집니다."
+        ]
+      },
+      {
+        "title": "실습: 상태 코드와 에러 모양 확인",
+        "lead": "일부러 잘못된 요청을 보내 각각 어떤 코드와 본문이 오는지 기록합니다.",
+        "kind": "LAB",
+        "code": "# 계정 만들고 로그인 (쿠키를 jar 파일에 저장)\ncurl -s -X POST localhost:3000/signup -H 'Content-Type: application/json' -d '{\"email\":\"me@study.local\",\"password\":\"password123\"}'\ncurl -s -c jar -X POST localhost:3000/login -H 'Content-Type: application/json' -d '{\"email\":\"me@study.local\",\"password\":\"password123\"}'\n\ncurl -s -i -X POST localhost:3000/orders -H 'Content-Type: application/json' -d '{\"productId\":1,\"quantity\":1}' | head -1   # 쿠키 없음 → 401\ncurl -s -b jar -X POST localhost:3000/orders -H 'Content-Type: application/json' -d 'not json'                              # 400\ncurl -s -b jar -X POST localhost:3000/orders -H 'Content-Type: application/json' -d '{\"productId\":1,\"quantity\":0}'           # 422\ncurl -s -b jar -X POST localhost:3000/orders -H 'Content-Type: application/json' -d '{\"productId\":99999,\"quantity\":1}'       # 404\ncurl -s -b jar -X DELETE localhost:3000/orders                                                                                 # 405\ncurl -s -b jar -X POST localhost:3000/orders -H 'Content-Type: application/json' -d '{\"productId\":1,\"quantity\":1}'           # 201",
+        "notes": [
+          "jar 파일에는 세션 쿠키(sid)가 저장됩니다. -c는 저장, -b는 보내기입니다. 쿠키와 세션은 9주차에 자세히 봅니다.",
+          "모든 오류 응답에 error.code와 requestId가 있는지, 201 응답에 생성된 주문(id, total_price)이 오는지 확인합니다."
+        ],
+        "expected": "401, 400, 422, 404, 405, 201 순서. 모든 오류 본문이 {\"error\":{\"code\",\"message\",\"requestId\"}} 모양.",
+        "trouble": "signup이 409(email_taken)면 이미 가입된 것이니 그대로 login부터 진행합니다. Windows PowerShell에서는 작은따옴표 JSON이 깨질 수 있으니 Git Bash나 WSL을 권장합니다."
+      },
+      {
+        "title": "목록 API: offset보다 cursor",
+        "lead": "‘다음 페이지’를 페이지 번호가 아니라 ‘마지막으로 본 항목 다음부터’로 요청합니다.",
+        "table": {
+          "headers": [
+            "",
+            "offset (?page=3)",
+            "cursor (?cursor=…)"
+          ],
+          "rows": [
+            [
+              "쿼리",
+              "OFFSET 40 LIMIT 20",
+              "WHERE id > 마지막id LIMIT 20"
+            ],
+            [
+              "뒤 페이지 속도",
+              "앞의 행을 모두 세고 버려서 느려짐",
+              "인덱스로 바로 찾아 일정함"
+            ],
+            [
+              "중간에 새 항목이 들어오면",
+              "중복·누락 발생",
+              "영향 없음"
+            ],
+            [
+              "임의 페이지 이동",
+              "가능",
+              "어려움 (무한 스크롤에 적합)"
+            ]
+          ]
+        },
+        "code": "curl -s 'localhost:3000/products?limit=3'\n# → { items: [1,2,3], nextCursor: \"3\" }\ncurl -s 'localhost:3000/products?limit=3&cursor=3'\n# → { items: [4,5,6], nextCursor: \"6\" }",
+        "notes": [
+          "GET /orders는 정렬 기준이 (created_at, id)라서 cursor에 두 값을 묶어 base64url로 인코딩했습니다. FE는 cursor 내용을 해석하지 말고 그대로 다시 보내기만 해야 합니다. 그래야 서버가 형식을 바꿀 수 있습니다.",
+          "limit에도 최대값(100)을 둡니다. limit=1000000 요청 하나로 DB와 메모리를 괴롭힐 수 있기 때문입니다."
+        ]
+      },
+      {
+        "title": "멱등 키: 같은 주문을 두 번 만들지 않기",
+        "lead": "타임아웃 뒤 재시도, 더블 클릭, 앱 재전송 때문에 같은 POST가 두 번 올 수 있습니다.",
+        "flow": [
+          "FE: 주문 버튼 → 키 생성 (UUID)",
+          "POST /orders + Idempotency-Key",
+          "응답이 사라짐 (타임아웃)",
+          "같은 키로 재시도",
+          "서버: 기존 주문 그대로 반환"
+        ],
+        "code": "KEY=$(uuidgen)\ncurl -s -b jar -X POST localhost:3000/orders -H 'Content-Type: application/json' -H \"Idempotency-Key: $KEY\" -d '{\"productId\":2,\"quantity\":1}'\ncurl -s -i -b jar -X POST localhost:3000/orders -H 'Content-Type: application/json' -H \"Idempotency-Key: $KEY\" -d '{\"productId\":2,\"quantity\":1}' | grep -iE 'HTTP/|idempotent'",
+        "notes": [
+          "키는 FE가 ‘사용자의 의도 한 번’마다 하나 만듭니다. 버튼을 누를 때 만들고, 재시도할 때는 같은 키를 씁니다. 사용자가 일부러 다시 주문하면 새 키를 만듭니다.",
+          "두 번째 응답의 id가 첫 번째와 같고 Idempotent-Replayed: true 헤더가 붙는지 확인하세요. 재고도 한 번만 줄어듭니다.",
+          "서버 쪽 구현은 ‘먼저 조회 → 없으면 생성’만으로는 부족합니다. 두 요청이 동시에 오면 둘 다 ‘없음’을 볼 수 있기 때문입니다. 그래서 DB의 UNIQUE 제약을 최종 방어선으로 둡니다(8·10주차)."
+        ],
+        "file": "app/src/app.ts"
+      },
+      {
+        "title": "API는 FE와의 계약입니다",
+        "lead": "배포 순서와 상관없이 깨지지 않게 바꾸는 방법을 정해 둡니다.",
+        "table": {
+          "headers": [
+            "변경",
+            "기존 FE에 안전한가"
+          ],
+          "rows": [
+            [
+              "응답에 필드 추가",
+              "안전 (FE가 모르는 필드는 무시)"
+            ],
+            [
+              "선택 입력 필드 추가",
+              "안전"
+            ],
+            [
+              "필드 이름 변경·삭제, 타입 변경",
+              "깨짐 → 새 필드 추가 → FE 전환 → 나중에 삭제"
+            ],
+            [
+              "필수 입력 필드 추가",
+              "깨짐 → 기본값을 두거나 새 버전"
+            ],
+            [
+              "에러 code 문자열 변경",
+              "깨짐 (FE 분기가 바뀜)"
+            ]
+          ]
+        },
+        "notes": [
+          "K8s 과정 9주차에서 본 것처럼 배포 중에는 구버전·신버전 FE와 API가 섞여 동작합니다. ‘추가 → 전환 → 삭제’ 순서로 바꾸면 어느 조합에서도 깨지지 않습니다.",
+          "OpenAPI 문서로 계약을 적어 두면 FE 타입을 자동 생성하고, 계약과 실제 응답이 다른지 테스트로 확인할 수 있습니다. URL 버전(/v1)은 큰 변경을 위한 마지막 수단으로 아껴 씁니다."
+        ]
+      },
+      {
+        "title": "결제 POST 요청이 타임아웃으로 실패했습니다. FE가 같은 요청을 자동으로 한 번 더 보내도 될까요?",
+        "lead": "먼저 자신의 말로 답하고, 해설을 열어 비교해 보세요.",
+        "kind": "CHECK YOUR UNDERSTANDING",
+        "answer": "멱등 키가 없다면 안 됩니다. 타임아웃은 ‘서버가 처리하지 않았다’가 아니라 ‘결과를 모른다’는 뜻이라, 실제로는 결제가 이미 끝났을 수 있습니다. 같은 Idempotency-Key를 붙여 보내고 서버가 키로 중복을 막는 경우에만 안전하게 재시도할 수 있습니다.",
+        "notes": []
+      }
+    ],
+    "track": "basic"
+  },
+  {
+    "id": "07",
+    "short": "DB ① SQL · 모델링",
+    "title": "데이터는 코드보다 오래 산다",
+    "description": "테이블 설계와 제약 조건, JOIN, 마이그레이션, N+1 쿼리를 PostgreSQL로 실습합니다.",
+    "type": "개념 + 실습",
+    "part": "PART 2 · 서버 기본기",
+    "sources": [
+      [
+        "PostgreSQL 튜토리얼",
+        "https://www.postgresql.org/docs/current/tutorial.html"
+      ],
+      [
+        "PostgreSQL 제약 조건",
+        "https://www.postgresql.org/docs/current/ddl-constraints.html"
+      ],
+      [
+        "OWASP · SQL Injection",
+        "https://owasp.org/www-community/attacks/SQL_Injection"
+      ]
+    ],
+    "slides": [
+      {
+        "title": "왜 관계형 DB부터 배우나요?",
+        "lead": "대부분의 서비스에서 ‘돈·재고·회원’처럼 틀리면 안 되는 데이터는 관계형 DB에 둡니다.",
+        "table": {
+          "headers": [
+            "종류",
+            "잘하는 일",
+            "예"
+          ],
+          "rows": [
+            [
+              "관계형 (RDB)",
+              "제약 조건, 트랜잭션, JOIN, 정확한 집계",
+              "PostgreSQL, MySQL"
+            ],
+            [
+              "문서형",
+              "구조가 자주 바뀌는 데이터, 한 덩어리 조회",
+              "MongoDB"
+            ],
+            [
+              "키-값",
+              "아주 빠른 단순 조회, 캐시, 세션, 큐",
+              "Redis (11주차)"
+            ],
+            [
+              "검색 엔진",
+              "전문 검색, 유사도",
+              "Elasticsearch, OpenSearch"
+            ]
+          ]
+        },
+        "notes": [
+          "‘SQL은 어렵고 ORM만 쓰면 된다’고 생각하기 쉽지만, 느린 쿼리·잘못된 동시성 처리는 결국 SQL 수준에서 이해해야 고칠 수 있습니다. 7·8주차는 SQL을 직접 쓰고 읽습니다.",
+          "실습 DB는 PostgreSQL 17입니다. docker compose로 띄운 db 컨테이너에 psql로 접속해 쿼리를 실행합니다."
+        ]
+      },
+      {
+        "title": "테이블 설계 읽기: 제약 조건은 마지막 방어선",
+        "lead": "migrations/001_init.sql의 users·products·orders·sessions를 읽어 봅니다.",
+        "code": "CREATE TABLE products (\n  id     BIGSERIAL PRIMARY KEY,\n  name   TEXT NOT NULL,\n  price  INTEGER NOT NULL CHECK (price >= 0),\n  stock  INTEGER NOT NULL CHECK (stock >= 0),     ← 재고는 음수가 될 수 없음\n  ...\n);\nCREATE TABLE orders (\n  user_id    BIGINT NOT NULL REFERENCES users(id),     ← 없는 회원의 주문 불가\n  product_id BIGINT NOT NULL REFERENCES products(id),\n  quantity   INTEGER NOT NULL CHECK (quantity > 0),\n  ...\n);",
+        "file": "app/migrations/001_init.sql",
+        "notes": [
+          "앱 코드에서 검증해도 버그·동시 요청·직접 SQL 실행으로 잘못된 값이 들어갈 수 있습니다. NOT NULL, UNIQUE, CHECK, FOREIGN KEY는 DB가 끝까지 지켜 주는 규칙입니다. 8주차의 경쟁 조건에서도 CHECK (stock >= 0)이 마지막에 막아 줍니다.",
+          "금액을 INTEGER(원 단위)로 저장한 이유: 부동소수점(0.1 + 0.2)은 돈 계산에 쓰지 않습니다. 소수점이 필요한 통화는 NUMERIC이나 최소 단위 정수를 씁니다.",
+          "sessions 테이블의 ON DELETE CASCADE는 회원을 지우면 세션도 함께 지운다는 뜻입니다. 주문에는 CASCADE를 두지 않았습니다. 주문 기록은 회원 탈퇴와 별개로 남아야 할 수 있기 때문입니다."
+        ]
+      },
+      {
+        "title": "일부러 중복 저장하는 경우도 있습니다",
+        "lead": "orders.total_price는 products.price × quantity로 계산할 수 있는데 왜 따로 저장할까요?",
+        "cards": [
+          [
+            "정규화",
+            "같은 사실은 한 곳에만 저장합니다. 상품 이름은 products에만 두고, 주문은 product_id로 가리킵니다."
+          ],
+          [
+            "스냅샷",
+            "주문 금액은 ‘주문한 순간의 가격’이라는 별개의 사실입니다. 상품 가격이 바뀌어도 과거 주문 금액은 바뀌면 안 됩니다."
+          ],
+          [
+            "판단 기준",
+            "‘원본이 바뀌면 이 값도 바뀌어야 하나?’ 예 → 참조, 아니요 → 복사해서 저장."
+          ]
+        ],
+        "notes": [
+          "배송 주소, 쿠폰 할인액, 환율처럼 ‘그 시점의 값’이 중요한 데이터는 주문에 복사해 둡니다. 반대로 회원 이메일처럼 항상 최신이어야 하는 값을 여기저기 복사하면 수정할 곳이 늘어나 불일치가 생깁니다."
+        ]
+      },
+      {
+        "title": "실습: psql로 직접 조회하기",
+        "lead": "DB 컨테이너 안의 psql로 접속해 SELECT·JOIN·GROUP BY를 실행합니다.",
+        "kind": "LAB",
+        "code": "docker compose exec db psql -U study -d orders\n\n-- psql 안에서\n\\dt                                       -- 테이블 목록\n\\d orders                                 -- 컬럼·제약·인덱스\nSELECT id, name, price, stock FROM products ORDER BY id LIMIT 5;\n\nSELECT o.id, u.email, p.name, o.quantity, o.total_price\nFROM orders o\nJOIN users u    ON u.id = o.user_id\nJOIN products p ON p.id = o.product_id\nORDER BY o.created_at DESC LIMIT 5;\n\nSELECT p.name, count(o.id) AS orders\nFROM products p LEFT JOIN orders o ON o.product_id = p.id\nGROUP BY p.id ORDER BY orders DESC LIMIT 5;\n\\q",
+        "notes": [
+          "6주차 실습에서 만든 주문이 JOIN 결과에 보입니다. 주문이 없다면 6주차의 201 요청을 몇 번 보내고 다시 실행하세요.",
+          "INNER JOIN은 양쪽에 짝이 있는 행만, LEFT JOIN은 왼쪽(products)의 모든 행을 남기고 짝이 없으면 NULL로 채웁니다. 그래서 ‘주문이 0건인 상품’까지 세려면 LEFT JOIN이 필요합니다.",
+          "\\d orders 출력의 Indexes 부분을 기억해 두세요. 8주차에 인덱스를 지웠다 만들며 차이를 봅니다."
+        ],
+        "expected": "상품 5개, 최근 주문 5개(이메일·상품명 포함), 주문 수 상위 상품 목록.",
+        "trouble": "psql: role 오류가 나면 -U study -d orders를 정확히 입력했는지, docker compose ps에서 db가 healthy인지 확인합니다."
+      },
+      {
+        "title": "스키마 변경은 마이그레이션 파일로",
+        "lead": "테이블 변경도 코드처럼 파일로 남기고, 순서대로 한 번씩만 적용합니다.",
+        "code": "migrations/\n  001_init.sql        ← 이미 적용됨 (수정하지 않음)\n  002_indexes.sql     ← 이미 적용됨\n  003_add_coupons.sql ← 새 변경은 새 파일로\n\n-- 적용 기록\nSELECT * FROM schema_migrations;",
+        "file": "app/src/migrate.ts",
+        "notes": [
+          "이미 적용된 마이그레이션 파일을 고치면 내 DB와 동료·운영 DB가 서로 다른 상태가 됩니다. 실수가 있었다면 고치는 새 파일을 추가합니다.",
+          "무중단 배포 중에는 구버전 코드와 신버전 코드가 같은 DB를 씁니다. 컬럼 이름 변경은 ‘새 컬럼 추가 → 양쪽에 쓰기 → 신버전 배포 → 옛 컬럼 삭제’처럼 여러 번에 나눕니다(expand & contract). 6주차의 API 계약 변경 순서와 같은 원리입니다.",
+          "실무에서는 Prisma Migrate, Drizzle Kit, Flyway 같은 도구가 이 일을 합니다. 실습의 migrate.ts는 그 핵심(순서, 한 번만, 트랜잭션 안에서)을 50줄로 보여 줍니다."
+        ]
+      },
+      {
+        "title": "N+1 쿼리: 목록 하나에 쿼리 수십 개",
+        "lead": "목록을 가져온 뒤, 각 항목마다 추가 쿼리를 보내는 패턴입니다. ORM에서 특히 눈에 안 띄게 생깁니다.",
+        "kind": "LAB",
+        "code": "# 서버를 DEBUG_ROUTES=true로 다시 실행\nDEBUG_ROUTES=true npm start\n\ncurl -s -w '\\n%{time_total}s\\n' 'localhost:3000/debug/n-plus-one?limit=50' | tail -c 80\ncurl -s -w '\\n%{time_total}s\\n' 'localhost:3000/debug/joined?limit=50'     | tail -c 80",
+        "file": "app/src/app.ts",
+        "notes": [
+          "n-plus-one은 상품 50개를 가져온 뒤 상품마다 주문 수를 따로 셉니다. 쿼리 51번입니다. joined는 LEFT JOIN + GROUP BY 한 번으로 같은 결과를 만듭니다. 응답의 queries 값과 걸린 시간을 비교하세요.",
+          "로컬에서는 DB가 바로 옆이라 차이가 작아 보입니다. 운영처럼 DB 왕복이 1~2ms만 되어도 51번이면 100ms가 됩니다. 2주차의 ‘왕복 시간’이 쌓이는 것입니다.",
+          "ORM의 지연 로딩(order.product를 접근할 때마다 쿼리)이 대표적인 원인입니다. 쿼리 로그를 켜고 화면 하나를 열 때 쿼리가 몇 개 나가는지 세어 보는 습관이 좋습니다."
+        ],
+        "expected": "같은 결과에 대해 queries: 51 vs queries: 1, 시간은 n-plus-one 쪽이 더 깁니다."
+      },
+      {
+        "title": "SQL은 값과 명령을 분리해서 보냅니다",
+        "lead": "사용자 입력을 SQL 문자열에 이어 붙이면, 입력이 명령으로 실행될 수 있습니다.",
+        "code": "// ❌ 문자열 이어 붙이기: email에 ' OR '1'='1 이 들어오면?\npool.query(`SELECT * FROM users WHERE email = '${email}'`);\n\n// ✅ 매개변수: 값은 따로 전달되어 절대 SQL로 해석되지 않음\npool.query('SELECT * FROM users WHERE email = $1', [email]);",
+        "notes": [
+          "실습 앱의 모든 쿼리는 $1, $2 매개변수를 씁니다. ORM과 쿼리 빌더도 내부적으로 이렇게 보냅니다. 다만 ORM의 raw 쿼리 기능에 문자열을 이어 붙이면 똑같이 위험합니다.",
+          "ORDER BY 컬럼 이름처럼 매개변수로 넣을 수 없는 부분은, 허용 목록(['created_at','price'])에 있는 값만 고르는 방식으로 처리합니다."
+        ]
+      },
+      {
+        "title": "관리자가 상품 가격을 1,000원에서 1,500원으로 바꿨습니다. 지난주 주문의 금액도 바뀌어야 할까요? 테이블 설계는 어떻게 되어 있나요?",
+        "lead": "먼저 자신의 말로 답하고, 해설을 열어 비교해 보세요.",
+        "kind": "CHECK YOUR UNDERSTANDING",
+        "answer": "바뀌면 안 됩니다. 주문 금액은 주문 시점의 가격이라는 별개의 사실이므로 orders.total_price에 복사해 저장해 두었습니다. products.price는 현재 판매가이고, 과거 주문은 total_price를 읽습니다. 반대로 상품 이름처럼 항상 최신이어야 하는 값은 product_id로 참조합니다.",
+        "notes": []
+      }
+    ],
+    "track": "basic"
+  },
+  {
+    "id": "08",
+    "short": "DB ② 인덱스 · 트랜잭션",
+    "title": "동시에 오면 무슨 일이 생길까",
+    "description": "인덱스와 실행 계획, 트랜잭션과 격리 수준, 재고 차감 경쟁 조건과 커넥션 풀을 실습합니다.",
+    "type": "개념 + 실습 + 과제",
+    "part": "PART 2 · 서버 기본기",
+    "sources": [
+      [
+        "PostgreSQL · EXPLAIN 사용",
+        "https://www.postgresql.org/docs/current/using-explain.html"
+      ],
+      [
+        "PostgreSQL · 트랜잭션 격리",
+        "https://www.postgresql.org/docs/current/transaction-iso.html"
+      ],
+      [
+        "PostgreSQL · 명시적 잠금",
+        "https://www.postgresql.org/docs/current/explicit-locking.html"
+      ],
+      [
+        "node-postgres · Pool",
+        "https://node-postgres.com/apis/pool"
+      ]
+    ],
+    "slides": [
+      {
+        "title": "인덱스는 정렬된 목차입니다",
+        "lead": "인덱스가 없으면 DB는 표 전체를 읽습니다(Seq Scan). 인덱스가 있으면 필요한 위치로 바로 갑니다.",
+        "code": "-- migrations/002_indexes.sql\nCREATE INDEX orders_user_created_idx\n  ON orders (user_id, created_at DESC, id DESC);\n\n-- 이 인덱스가 빨라지게 하는 쿼리 (GET /orders)\nSELECT * FROM orders\nWHERE user_id = $1\nORDER BY created_at DESC, id DESC\nLIMIT 20;",
+        "file": "app/migrations/002_indexes.sql",
+        "notes": [
+          "여러 컬럼 인덱스는 순서가 중요합니다. (user_id, created_at)은 ‘이 사용자의 최신순’에 딱 맞지만, user_id 없이 created_at만으로 찾는 쿼리에는 잘 쓰이지 않습니다. 전화번호부가 성→이름 순이라 이름만으로는 찾기 어려운 것과 같습니다.",
+          "인덱스는 공짜가 아닙니다. INSERT·UPDATE마다 인덱스도 함께 갱신되고 저장 공간을 씁니다. ‘자주 실행되는 느린 조회’를 근거로 추가합니다."
+        ]
+      },
+      {
+        "title": "실습: 실행 계획으로 인덱스 효과 보기",
+        "lead": "주문 20만 건을 만들고, 인덱스를 지웠다 만들며 같은 쿼리의 실행 계획을 비교합니다.",
+        "kind": "LAB",
+        "code": "# labs/app 폴더에서\ndocker compose exec -T db psql -U study -d orders < sql/explain-lab.sql",
+        "file": "app/sql/explain-lab.sql",
+        "notes": [
+          "인덱스 없이: Parallel Seq Scan on orders → Sort(top-N heapsort). 표 전체를 읽고 정렬합니다. 인덱스 후: Index Scan using orders_user_created_idx. 이미 정렬된 순서로 20개만 읽고 멈춥니다.",
+          "제작 환경에서 측정한 예: 인덱스 없이 약 8.4ms, 인덱스 후 약 0.1ms. 데이터가 20만 건일 때 이 정도이고, 수천만 건이면 차이가 초 단위로 벌어집니다. 숫자는 컴퓨터마다 다릅니다.",
+          "EXPLAIN만 쓰면 예상 계획, EXPLAIN ANALYZE는 실제로 실행한 결과입니다. ANALYZE는 쿼리를 정말 실행하므로 UPDATE·DELETE에 쓸 때는 트랜잭션 안에서 ROLLBACK합니다."
+        ],
+        "expected": "첫 계획에 Seq Scan과 Sort, 두 번째 계획에 Index Scan. Execution Time이 크게 줄어듭니다.",
+        "trouble": "‘INSERT 0 0’이면 이미 데이터가 있어서 건너뛴 것입니다. 정상입니다. 계획이 Bitmap Index Scan으로 나와도 인덱스를 쓴 것입니다."
+      },
+      {
+        "title": "트랜잭션: 전부 되거나, 전부 안 되거나",
+        "lead": "재고 차감과 주문 생성은 둘 중 하나만 일어나면 안 됩니다.",
+        "code": "// src/db.ts\nexport async function tx(pool, fn) {\n  const client = await pool.connect();      // 풀에서 연결 하나를 빌림\n  try {\n    await client.query('BEGIN');\n    const result = await fn(client);        // 같은 client로 쿼리해야 같은 트랜잭션\n    await client.query('COMMIT');\n    return result;\n  } catch (err) {\n    await client.query('ROLLBACK');         // 중간에 실패하면 전부 되돌림\n    throw err;\n  } finally {\n    client.release();                       // 반드시 반납\n  }\n}",
+        "file": "app/src/db.ts",
+        "notes": [
+          "흔한 실수: 트랜잭션 안에서 pool.query()를 쓰는 것. pool.query는 풀의 아무 연결이나 쓰므로 BEGIN한 연결과 다른 연결에서 실행될 수 있습니다. 트랜잭션 안에서는 반드시 같은 client를 씁니다.",
+          "release()를 빠뜨리면 연결이 풀로 돌아오지 않아, 몇 번의 요청 뒤 모든 요청이 연결을 기다리다 멈춥니다. finally에서 반납하는 이유입니다.",
+          "트랜잭션 안에서 외부 API 호출처럼 오래 걸리는 일을 하지 않습니다. 그동안 잠금과 연결을 붙잡고 있어 다른 요청을 막습니다."
+        ]
+      },
+      {
+        "title": "동시에 실행되면 생기는 문제들",
+        "lead": "트랜잭션이 있어도, 격리 수준에 따라 다른 트랜잭션의 변경이 보이거나 덮어써질 수 있습니다.",
+        "table": {
+          "headers": [
+            "현상",
+            "예",
+            "PostgreSQL 기본(Read Committed)에서"
+          ],
+          "rows": [
+            [
+              "Dirty read",
+              "커밋 안 된 남의 변경을 읽음",
+              "발생하지 않음"
+            ],
+            [
+              "Non-repeatable read",
+              "같은 행을 두 번 읽었는데 값이 바뀜",
+              "발생할 수 있음"
+            ],
+            [
+              "Lost update",
+              "둘 다 재고 10을 읽고 각자 9를 씀 → 1개만 줄어듦",
+              "읽고-쓰기 패턴이면 발생"
+            ],
+            [
+              "Write skew",
+              "각자 조건을 확인하고 다른 행을 써서 규칙이 깨짐",
+              "발생할 수 있음"
+            ]
+          ]
+        },
+        "notes": [
+          "격리 수준을 Serializable로 올리면 이런 이상 현상을 DB가 감지해 한쪽을 실패시킵니다. 대신 실패한 트랜잭션을 앱이 재시도해야 합니다.",
+          "실무에서 가장 흔히 만나는 것은 Lost update입니다. 다음 장의 세 가지 방법으로 막습니다."
+        ]
+      },
+      {
+        "title": "재고 차감, 세 가지 안전한 방법",
+        "lead": "핵심은 ‘확인’과 ‘변경’ 사이에 다른 요청이 끼어들지 못하게 하는 것입니다.",
+        "table": {
+          "headers": [
+            "방법",
+            "SQL",
+            "장점",
+            "주의"
+          ],
+          "rows": [
+            [
+              "조건부 UPDATE (실습 앱)",
+              "UPDATE … SET stock = stock - $2 WHERE id = $1 AND stock >= $2",
+              "한 문장, 잠금 시간 최소",
+              "복잡한 조건엔 한계"
+            ],
+            [
+              "비관적 락",
+              "SELECT … FOR UPDATE 후 계산해서 UPDATE",
+              "복잡한 로직 가능",
+              "잠금 대기, 순서 잘못되면 교착"
+            ],
+            [
+              "낙관적 락",
+              "UPDATE … WHERE id = $1 AND version = $읽은값",
+              "잠금 없음",
+              "충돌 시 재시도 필요"
+            ]
+          ]
+        },
+        "code": "// src/app.ts (safe 모드)\nconst upd = await c.query(\n  'UPDATE products SET stock = stock - $2 WHERE id = $1 AND stock >= $2 RETURNING price',\n  [productId, quantity]);\nif (!upd.rows[0]) throw new HttpError(409, 'out_of_stock', '재고가 부족합니다');",
+        "file": "app/src/app.ts",
+        "notes": [
+          "조건부 UPDATE는 DB가 그 행을 잠그고 조건을 확인한 뒤 바꾸는 일을 한 번에 합니다. 두 요청이 동시에 와도 두 번째는 첫 번째가 끝날 때까지 기다렸다가 바뀐 재고로 조건을 다시 봅니다.",
+          "naive 모드 코드도 함께 읽어 보세요. SELECT로 재고를 읽고, 20ms 기다린 뒤(경쟁 구간을 일부러 넓힘), 계산한 값을 UPDATE합니다. 다음 실습에서 이 코드가 어떻게 깨지는지 봅니다."
+        ]
+      },
+      {
+        "title": "실습: 동시 주문 50건, 재고 10개",
+        "lead": "같은 상품에 50건을 동시에 보내고 ‘주문 수 + 남은 재고 = 처음 재고’가 맞는지 확인합니다.",
+        "kind": "LAB",
+        "code": "# 1) 안전한 코드\nnpm start                      # (다른 터미널)\nnpm run race\n\n# 2) 일부러 잘못된 코드\n#    서버를 Ctrl+C로 끄고\nORDER_MODE=naive npm start\nnpm run race\n\n# 조건 바꿔 보기\nSTOCK=5 CONCURRENCY=100 npm run race",
+        "file": "app/scripts/race.ts",
+        "notes": [
+          "safe 모드 결과(제작 환경): 성공 10, 품절 40, 남은 재고 0, 주문 10 → 일치. naive 모드: 성공 50, 품절 0, 남은 재고 8, 주문 50 → 재고 10개로 주문 50건이 만들어졌습니다. 숫자는 실행할 때마다 조금씩 다릅니다.",
+          "naive에서 재고가 음수가 되지 않은 점에 주목하세요. 모두 ‘10’이나 ‘9’를 읽고 9·8을 썼기 때문에 CHECK(stock >= 0)도 막지 못했습니다. 제약 조건은 값의 범위는 지키지만 ‘몇 번 팔았나’라는 의미까지는 모릅니다.",
+          "실습이 끝나면 반드시 ORDER_MODE 없이(safe) 서버를 다시 띄웁니다."
+        ],
+        "expected": "safe: ✅ 주문 수 + 남은 재고 = 처음 재고. naive: ❌ lost update 메시지와 함께 주문 수가 재고보다 많음.",
+        "trouble": "naive에서도 맞게 나오면 CONCURRENCY를 늘려 보세요. 로그인(signup·login)이 실패하면 서버와 DB가 떠 있는지 확인합니다."
+      },
+      {
+        "title": "커넥션 풀: 연결은 한정된 자원",
+        "lead": "DB가 받을 수 있는 연결 수는 정해져 있습니다(PostgreSQL 기본 100). 서버가 늘면 연결도 곱으로 늘어납니다.",
+        "table": {
+          "headers": [
+            "구성",
+            "DB 연결 수"
+          ],
+          "rows": [
+            [
+              "API Pod 2개 × 풀 10",
+              "20"
+            ],
+            [
+              "HPA로 Pod 10개 × 풀 10",
+              "100 → 기본 한도에 도달"
+            ],
+            [
+              "+ 워커·마이그레이션·관리 도구",
+              "한도 초과 → too many clients 오류"
+            ]
+          ]
+        },
+        "code": "# 풀 상태 보기 (12주차에서 자세히)\ncurl -s localhost:3000/metrics | grep db_pool\n# db_pool_total   현재 열린 연결\n# db_pool_idle    놀고 있는 연결\n# db_pool_waiting 연결을 기다리는 요청 수  ← 0보다 크면 풀이 병목",
+        "notes": [
+          "풀 크기를 무작정 키우면 DB가 동시에 처리할 수 있는 것보다 많은 작업을 받아 오히려 느려집니다. DB CPU 코어 수 근처에서 시작해 측정으로 조정합니다(13주차).",
+          "Pod 수가 자주 바뀌는 환경에서는 PgBouncer 같은 커넥션 풀러를 DB 앞에 두기도 합니다. K8s 과정의 HPA가 DB 연결 수까지 곱한다는 점을 기억하세요(실습 K8s 배포는 Pod당 풀 5로 설정)."
+        ]
+      },
+      {
+        "title": "naive 주문 코드를 BEGIN … COMMIT 트랜잭션으로 감싸기만 하면 재고 문제가 해결될까요?",
+        "lead": "먼저 자신의 말로 답하고, 해설을 열어 비교해 보세요.",
+        "kind": "CHECK YOUR UNDERSTANDING",
+        "answer": "해결되지 않습니다. PostgreSQL 기본 격리 수준(Read Committed)에서는 두 트랜잭션이 각자 SELECT로 같은 재고를 읽을 수 있고, 각자 계산한 값으로 UPDATE하면 뒤의 것이 앞의 것을 덮어씁니다(lost update). 확인과 변경을 한 문장으로 묶는 조건부 UPDATE, SELECT … FOR UPDATE로 행을 먼저 잠그기, version 비교, 또는 Serializable 격리와 재시도 중 하나가 필요합니다.",
+        "notes": []
+      },
+      {
+        "title": "중간 과제 2 · 선착순 쿠폰 API",
+        "lead": "동시에 요청이 몰려도 정해진 수량만, 한 사람에게 한 장만 발급되는 API를 만들고 증명합니다.",
+        "kind": "ASSIGNMENT · 180분 권장",
+        "bullets": [
+          "POST /coupons/:id/issue(로그인 필요)를 만드세요. 성공 201, 이미 받음 409(already_issued), 소진 409(sold_out), 없는 쿠폰 404. 에러 형식은 6주차 규칙을 따릅니다.",
+          "수량 100장 쿠폰에 서로 다른 사용자 300명이 동시에 요청해도 정확히 100장만 발급되고, 같은 사용자가 동시에 5번 요청해도 1장만 발급됨을 스크립트로 증명하세요(scripts/race.ts를 참고해 새 스크립트 작성).",
+          "GET /me/coupons를 cursor 페이지네이션으로 만들고, 사용한 쿼리에 맞는 인덱스를 추가한 뒤 EXPLAIN (ANALYZE) 결과를 인덱스 전·후로 비교하세요."
+        ],
+        "callout": "180분 권장 · 상세 요구사항·시간 배분·제출물·평가 기준은 아래 과제 안내에서 확인하세요.",
+        "notes": [
+          "‘잘 돌아간다’가 아니라 ‘동시에 몰려도 맞다’를 출력으로 증명하는 과제입니다. 막히면 아래 힌트를 열어 보세요."
+        ],
+        "assignment": {
+          "chapter": "08",
+          "id": "midterm-2",
+          "title": "중간 과제 2 · 선착순 쿠폰 API",
+          "duration": "180분 권장",
+          "lead": "동시에 요청이 몰려도 정해진 수량만, 한 사람에게 한 장만 발급되는 API를 만들고 증명합니다.",
+          "prerequisites": [
+            "5~8주차 완료. labs/app이 로컬에서 실행되고 npm run race가 동작하는 상태.",
+            "labs/app을 hw2 폴더로 복사해서 진행합니다. 기존 엔드포인트는 그대로 두고 새 기능만 추가합니다."
+          ],
+          "requirements": [
+            "migrations/003_coupons.sql을 추가하세요. coupons(id, name, total_quantity, issued_count) 와 coupon_issues(coupon_id, user_id, issued_at) 테이블, 그리고 필요한 제약 조건(수량 음수 방지, 한 사람 한 장)을 포함합니다.",
+            "POST /coupons/:id/issue(로그인 필요)를 만드세요. 성공 201, 이미 받음 409(already_issued), 소진 409(sold_out), 없는 쿠폰 404. 에러 형식은 6주차 규칙을 따릅니다.",
+            "수량 100장 쿠폰에 서로 다른 사용자 300명이 동시에 요청해도 정확히 100장만 발급되고, 같은 사용자가 동시에 5번 요청해도 1장만 발급됨을 스크립트로 증명하세요(scripts/race.ts를 참고해 새 스크립트 작성).",
+            "GET /me/coupons를 cursor 페이지네이션으로 만들고, 사용한 쿼리에 맞는 인덱스를 추가한 뒤 EXPLAIN (ANALYZE) 결과를 인덱스 전·후로 비교하세요.",
+            "선택한 동시성 처리 방법(조건부 UPDATE, SELECT … FOR UPDATE, UNIQUE 제약 등)과 다른 방법을 비교해, 왜 이 방법을 골랐는지 5문장 이내로 쓰세요."
+          ],
+          "schedule": [
+            [
+              "0~20분",
+              "테이블·제약 설계"
+            ],
+            [
+              "20~70분",
+              "마이그레이션과 발급 API 구현"
+            ],
+            [
+              "70~110분",
+              "동시성 검증 스크립트 작성·실행"
+            ],
+            [
+              "110~150분",
+              "목록 API, 인덱스, EXPLAIN 비교"
+            ],
+            [
+              "150~180분",
+              "보고서 정리"
+            ]
+          ],
+          "deliverables": [
+            "hw2/ 폴더: 추가·수정한 migrations, src, scripts 파일 (node_modules 제외)",
+            "REPORT.md: API 명세(요청·응답 예시), 동시성 스크립트 실행 결과 2종, EXPLAIN 전·후 결과와 해석, 방법 선택 이유"
+          ],
+          "criteria": [
+            [
+              "정확성",
+              "35점",
+              "300명 동시 요청에 정확히 100장, 동일 사용자 동시 5회에 1장. 결과를 스크립트 출력으로 증명"
+            ],
+            [
+              "데이터 설계",
+              "20점",
+              "제약 조건으로 규칙을 DB에서도 보장 (CHECK, UNIQUE, FK)"
+            ],
+            [
+              "API 품질",
+              "20점",
+              "상태 코드·에러 code가 규칙대로이고 입력 검증과 인증이 있음"
+            ],
+            [
+              "성능 근거",
+              "15점",
+              "cursor 페이지네이션과 인덱스, EXPLAIN 비교 해석"
+            ],
+            [
+              "설명",
+              "10점",
+              "동시성 처리 방법 비교와 선택 이유가 정확함"
+            ]
+          ],
+          "hints": [
+            "issued_count를 ‘읽고 → 비교하고 → 쓰는’ 순서로 만들면 naive 주문과 같은 문제가 생깁니다. UPDATE coupons SET issued_count = issued_count + 1 WHERE id = $1 AND issued_count < total_quantity RETURNING … 형태를 떠올려 보세요.",
+            "한 사람 한 장은 coupon_issues에 UNIQUE (coupon_id, user_id)를 두면 DB가 보장합니다. 중복 시 에러 코드 23505를 409로 바꿉니다. 수량 차감과 발급 기록은 같은 트랜잭션 안에서 처리해야 한쪽만 반영되지 않습니다.",
+            "사용자 300명을 만들 때 로그인(scrypt)이 느립니다. 스크립트에서 가입·로그인을 먼저 끝낸 뒤 발급 요청만 Promise.all로 동시에 보내세요.",
+            "EXPLAIN 비교에는 데이터가 충분해야 합니다. sql/explain-lab.sql처럼 generate_series로 발급 기록을 많이 만들어 두세요."
+          ],
+          "check": "완료 기준: 깨끗한 DB에서 npm run migrate 후 제출 스크립트를 실행하면 같은 결과가 나옵니다. 과제 후 docker compose down -v로 데이터를 지우면 다음 실습을 깨끗하게 시작할 수 있습니다."
+        }
+      }
+    ],
+    "track": "basic"
+  },
+  {
+    "id": "09",
+    "short": "인증 · 인가 · 보안",
+    "title": "누구인지, 무엇을 해도 되는지",
+    "description": "비밀번호 저장, 세션과 토큰, 쿠키 속성, OAuth 흐름, API 보안 위험을 실습 앱으로 확인합니다.",
+    "type": "개념 + 실습",
+    "part": "PART 2 · 서버 기본기",
+    "sources": [
+      [
+        "OWASP · Password Storage",
+        "https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html"
+      ],
+      [
+        "OWASP · API Security Top 10",
+        "https://owasp.org/API-Security/editions/2023/en/0x11-t10/"
+      ],
+      [
+        "MDN · Set-Cookie",
+        "https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie"
+      ],
+      [
+        "OAuth 2.0 for Browser-Based Apps",
+        "https://datatracker.ietf.org/doc/draft-ietf-oauth-browser-based-apps/"
+      ]
+    ],
+    "slides": [
+      {
+        "title": "인증과 인가는 다른 질문입니다",
+        "lead": "인증(Authentication)은 ‘누구인가’, 인가(Authorization)는 ‘그 사람이 이걸 해도 되는가’입니다.",
+        "code": "// src/app.ts\nr.add('PATCH', '/products/:id', async ctx => {\n  await authenticate(deps, ctx);   // 쿠키의 세션 → userId, role   (없으면 401)\n  requireRole(ctx, 'admin');       // 관리자인가                    (아니면 403)\n  ...\n});\n\n// 주문 목록은 '로그인했는가'뿐 아니라 '내 주문인가'까지\n'SELECT * FROM orders WHERE user_id = $1 ...', [ctx.userId]",
+        "file": "app/src/app.ts",
+        "notes": [
+          "인가 검사는 화면이 아니라 서버의 모든 엔드포인트에서 합니다. 관리자 메뉴를 숨겨도 PATCH 요청은 curl로 보낼 수 있습니다.",
+          "가장 흔한 API 취약점은 ‘로그인은 확인했지만 그 자원의 주인인지는 확인하지 않은’ 경우입니다. GET /orders/123에서 123번이 내 주문인지 확인하지 않으면 숫자를 바꿔 남의 주문을 볼 수 있습니다(BOLA)."
+        ]
+      },
+      {
+        "title": "비밀번호는 복호화할 수 없게 저장합니다",
+        "lead": "암호화(되돌릴 수 있음)가 아니라, 일부러 느린 해시 + 사용자마다 다른 salt로 저장합니다.",
+        "code": "// src/auth.ts\nconst salt = randomBytes(16);\nconst hash = await scrypt(password, salt, 32);\n// 저장 형식: scrypt$<salt hex>$<hash hex>\n\n// 확인: 같은 salt로 다시 해시해서 비교 (비교 시간도 일정하게)\ntimingSafeEqual(expected, actual);",
+        "file": "app/src/auth.ts",
+        "notes": [
+          "salt가 같으면 같은 비밀번호가 같은 해시가 되어, 미리 계산해 둔 표로 한 번에 풀립니다. 사용자마다 다른 salt를 쓰면 하나씩 따로 공격해야 합니다.",
+          "SHA-256 같은 빠른 해시는 GPU로 초당 수십억 번 시도할 수 있어 부적합합니다. scrypt·bcrypt·Argon2id처럼 일부러 느리고 메모리를 쓰는 함수를 씁니다. 이 느림 때문에 로그인 API가 CPU를 많이 쓰고, 부하 테스트에서 병목이 될 수 있습니다(심화 S01).",
+          "로그인 실패 응답은 ‘이메일이 없음’과 ‘비밀번호 틀림’을 구분하지 않습니다. 구분하면 가입 여부를 알아내는 데 쓰입니다."
+        ]
+      },
+      {
+        "title": "세션과 토큰(JWT), 무엇이 다를까",
+        "lead": "둘 다 ‘로그인한 상태’를 다음 요청에 전달하는 방법입니다. 정보를 어디에 두느냐가 다릅니다.",
+        "table": {
+          "headers": [
+            "",
+            "서버 세션 (실습 앱)",
+            "자체 포함 토큰 (JWT)"
+          ],
+          "rows": [
+            [
+              "브라우저가 가진 것",
+              "의미 없는 무작위 ID (쿠키)",
+              "사용자 정보 + 서명 (쿠키 또는 헤더)"
+            ],
+            [
+              "서버가 확인하는 법",
+              "DB·Redis에서 ID 조회",
+              "서명만 검증 (조회 없음)"
+            ],
+            [
+              "즉시 로그아웃·강제 만료",
+              "쉬움 (행 삭제)",
+              "어려움 (만료 전까지 유효)"
+            ],
+            [
+              "서버 여러 대",
+              "공유 저장소 필요",
+              "키만 공유하면 됨"
+            ],
+            [
+              "잘 맞는 곳",
+              "일반 웹 서비스",
+              "서비스 간 호출, 짧은 수명 + 갱신 토큰"
+            ]
+          ]
+        },
+        "notes": [
+          "JWT는 내용이 서명되어 있을 뿐 암호화된 것이 아닙니다. base64를 풀면 누구나 읽을 수 있으므로 민감한 정보를 넣지 않습니다.",
+          "‘세션은 확장이 안 된다’는 말은 서버 메모리에 세션을 둘 때 이야기입니다. DB나 Redis에 두면 Pod가 여러 개여도 문제없습니다. 실습 앱은 sessions 테이블을 씁니다."
+        ]
+      },
+      {
+        "title": "쿠키 속성이 보안을 결정합니다",
+        "lead": "세션 쿠키 한 줄에 붙은 속성들이 XSS·CSRF·도청을 막습니다.",
+        "code": "Set-Cookie: sid=V2h…; Path=/; HttpOnly; SameSite=Lax; Max-Age=28800; Secure",
+        "table": {
+          "headers": [
+            "속성",
+            "막는 것"
+          ],
+          "rows": [
+            [
+              "HttpOnly",
+              "JS(document.cookie)로 읽기 → XSS로 세션 탈취"
+            ],
+            [
+              "Secure",
+              "http(평문)로 전송 → 도청. 운영(HTTPS)에서는 필수"
+            ],
+            [
+              "SameSite=Lax",
+              "다른 사이트의 POST·fetch에 쿠키 첨부 → CSRF"
+            ],
+            [
+              "Max-Age / Expires",
+              "무기한 로그인 유지"
+            ],
+            [
+              "Domain 생략",
+              "하위 도메인 전체로 쿠키 공유"
+            ]
+          ]
+        },
+        "notes": [
+          "토큰을 localStorage에 두면 XSS 한 번으로 그대로 읽혀 외부로 보낼 수 있습니다. HttpOnly 쿠키는 JS가 읽을 수 없어 피해 범위가 줄어듭니다. FE에서 ‘토큰 어디에 저장하지?’ 고민의 서버 쪽 답입니다.",
+          "실습 앱은 로컬 http에서 동작하도록 Secure를 COOKIE_SECURE=true일 때만 붙입니다. 4주차처럼 프록시에서 TLS를 종료한다면 X-Forwarded-Proto를 보고 판단하는 방식도 있습니다."
+        ]
+      },
+      {
+        "title": "실습: 쿠키로 로그인 흐름 따라가기",
+        "lead": "가입 → 로그인 → 내 정보 → 권한 없는 작업(403) → 관리자 승격 → 성공 → 로그아웃 순서로 확인합니다.",
+        "kind": "LAB",
+        "code": "# 계정 만들고 로그인 (쿠키를 jar 파일에 저장)\ncurl -s -X POST localhost:3000/signup -H 'Content-Type: application/json' -d '{\"email\":\"me@study.local\",\"password\":\"password123\"}'\ncurl -s -c jar -X POST localhost:3000/login -H 'Content-Type: application/json' -d '{\"email\":\"me@study.local\",\"password\":\"password123\"}'\n\ncurl -s -i -b jar localhost:3000/me | grep -E 'HTTP/|email'       # 200\ncat jar                                                             # HttpOnly 표시와 sid 값\n\ncurl -s -b jar -X PATCH localhost:3000/products/1 -H 'Content-Type: application/json' -d '{\"price\":1200}'   # 403\n\n# 관리자로 승격 (DB에서 직접)\ndocker compose exec db psql -U study -d orders -c \"UPDATE users SET role='admin' WHERE email='me@study.local'\"\ncurl -s -b jar -X PATCH localhost:3000/products/1 -H 'Content-Type: application/json' -d '{\"price\":1200}'   # 200\n\ncurl -s -b jar -c jar -X POST localhost:3000/logout\ncurl -s -i -b jar localhost:3000/me | head -1                       # 401",
+        "notes": [
+          "role은 세션이 아니라 매 요청마다 DB에서 읽기 때문에 승격이 바로 반영됩니다. JWT에 role을 넣었다면 토큰을 다시 받을 때까지 이전 권한이 유지됩니다. 반대로 권한을 뺏을 때도 마찬가지입니다.",
+          "로그아웃은 서버의 sessions 행을 지우고 쿠키도 Max-Age=0으로 지웁니다. 쿠키만 지우면, 누군가 미리 복사해 둔 sid로 계속 접속할 수 있습니다."
+        ],
+        "expected": "/me 200 → PATCH 403(forbidden) → 승격 후 200 → 로그아웃 후 /me 401.",
+        "trouble": "PATCH가 계속 403이면 UPDATE 결과가 UPDATE 1인지 확인합니다(이메일 오타). 401이면 jar 파일 경로와 -b 옵션을 확인합니다."
+      },
+      {
+        "title": "‘Google로 로그인’은 OAuth 2.0 + OIDC",
+        "lead": "비밀번호를 우리가 받지 않고, 신뢰하는 제공자가 확인한 결과를 받습니다.",
+        "flow": [
+          "로그인 버튼 → 제공자로 이동",
+          "사용자가 제공자에서 로그인·동의",
+          "code를 붙여 우리 서버로 돌아옴",
+          "서버가 code + 비밀값으로 토큰 교환",
+          "ID 토큰 검증 → 우리 세션 발급"
+        ],
+        "notes": [
+          "code를 토큰으로 바꾸는 단계는 서버에서 합니다. 클라이언트 비밀값을 브라우저에 둘 수 없기 때문입니다. 브라우저만으로 진행하는 경우에는 PKCE로 중간 탈취를 막습니다.",
+          "ID 토큰은 ‘누구인지’(OIDC), access token은 ‘제공자 API를 무엇까지 쓸 수 있는지’(OAuth)입니다. 우리 서비스 로그인에는 ID 토큰을 검증한 뒤 우리 세션을 따로 발급하는 구성이 흔합니다.",
+          "직접 구현하지 말고 검증된 라이브러리나 인증 서비스(Auth.js, 클라우드 인증 서비스 등)를 씁니다. state·nonce 검증, 리다이렉트 URL 허용 목록 같은 세부 사항에서 실수가 많습니다."
+        ]
+      },
+      {
+        "title": "API에서 자주 터지는 보안 문제",
+        "lead": "OWASP API Security Top 10 중 실습 앱에서 바로 확인할 수 있는 것들입니다.",
+        "table": {
+          "headers": [
+            "위험",
+            "예",
+            "실습 앱의 방어"
+          ],
+          "rows": [
+            [
+              "객체 수준 인가 누락 (BOLA)",
+              "GET /orders?user=다른사람",
+              "모든 쿼리에 WHERE user_id = 세션 사용자"
+            ],
+            [
+              "속성 수준 인가 누락",
+              "PATCH 본문에 role: 'admin' 끼워 넣기",
+              "price·stock만 골라서 반영 (허용 목록)"
+            ],
+            [
+              "인증 취약",
+              "비밀번호 무차별 대입",
+              "느린 해시 + rate limit(다음 장)"
+            ],
+            [
+              "무제한 자원 사용",
+              "limit=1000000, 거대한 본문",
+              "limit 최대 100, 본문 64KB"
+            ],
+            [
+              "주입 (Injection)",
+              "SQL 문자열 연결",
+              "매개변수 쿼리 ($1)"
+            ],
+            [
+              "SSRF",
+              "‘이 URL 미리보기’ 기능으로 내부망 호출",
+              "(해당 기능 없음) 허용 목록·내부 주소 차단"
+            ]
+          ]
+        },
+        "notes": [
+          "요청 본문을 그대로 UPDATE에 넣는(…req.body) 코드가 ‘속성 수준 인가 누락’의 전형입니다. ORM의 update(req.body)도 같습니다. 바꿀 수 있는 필드를 명시적으로 고릅니다.",
+          "CSRF는 SameSite 쿠키로 대부분 막히지만, GET으로 상태를 바꾸면 SameSite=Lax로도 막히지 않습니다(6주차의 안전한 메서드 규칙)."
+        ]
+      },
+      {
+        "title": "Rate limit: 너무 많이 오면 429",
+        "lead": "로그인 시도·비싼 API·외부 공개 API에는 단위 시간당 요청 수 제한을 둡니다.",
+        "code": "// Redis로 만드는 가장 단순한 고정 창 제한 (실습 앱에는 없음, 과제·확장용 예시)\nconst key = `rl:login:${ip}:${Math.floor(Date.now() / 60_000)}`;\nconst count = await redis.incr(key);\nif (count === 1) await redis.expire(key, 60);\nif (count > 10) {\n  res.setHeader('Retry-After', '60');\n  throw new HttpError(429, 'rate_limited', '잠시 후 다시 시도하세요');\n}",
+        "notes": [
+          "Pod가 여러 개면 메모리 카운터는 Pod마다 따로 세므로 Redis처럼 공유 저장소를 씁니다. 더 앞단(API Gateway, Ingress, CDN)에서 막으면 앱까지 오지도 않아 효율적입니다.",
+          "기준 키로 IP를 쓸 때는 3주차의 X-Forwarded-For 신뢰 문제를 기억하세요. 프록시 뒤에서 socket 주소를 쓰면 모든 사용자가 프록시 IP 하나로 보여 한꺼번에 막힙니다.",
+          "FE는 429와 Retry-After를 받으면 바로 재시도하지 않고 기다려야 합니다. 바로 재시도하는 클라이언트가 많으면 장애를 키웁니다(심화 S04)."
+        ]
+      },
+      {
+        "title": "GET /orders/:id 엔드포인트를 추가하면서 로그인 여부(authenticate)만 확인했습니다. 충분할까요?",
+        "lead": "먼저 자신의 말로 답하고, 해설을 열어 비교해 보세요.",
+        "kind": "CHECK YOUR UNDERSTANDING",
+        "answer": "부족합니다. 로그인한 사용자라면 id 숫자를 바꿔 다른 사람의 주문을 볼 수 있습니다(BOLA). 쿼리에 WHERE id = $1 AND user_id = $2(세션 사용자)를 넣어 ‘내 주문’만 조회되게 하고, 남의 주문이면 403 대신 404로 응답해 존재 여부도 숨기는 것이 일반적입니다.",
+        "notes": []
+      }
+    ],
+    "track": "basic"
+  },
+  {
+    "id": "10",
+    "short": "테스트와 동시성",
+    "title": "로컬에서 되는데 운영에서 깨지는 이유",
+    "description": "실제 DB를 붙인 통합 테스트를 실행하고, 동시성 버그와 중복 요청을 테스트로 잡습니다.",
+    "type": "개념 + 실습",
+    "part": "PART 2 · 서버 기본기",
+    "sources": [
+      [
+        "Node.js 테스트 러너",
+        "https://nodejs.org/api/test.html"
+      ],
+      [
+        "Testcontainers for Node.js",
+        "https://node.testcontainers.org/"
+      ],
+      [
+        "GitHub Actions · 서비스 컨테이너",
+        "https://docs.github.com/en/actions/use-cases-and-examples/using-containerized-services/creating-postgresql-service-containers"
+      ]
+    ],
+    "slides": [
+      {
+        "title": "서버 테스트는 어디까지 진짜로 할까",
+        "lead": "FE의 컴포넌트 테스트처럼, 서버도 범위에 따라 테스트를 나눕니다. 다른 점은 ‘DB를 진짜로 쓰느냐’입니다.",
+        "table": {
+          "headers": [
+            "종류",
+            "범위",
+            "DB",
+            "잡는 버그"
+          ],
+          "rows": [
+            [
+              "단위",
+              "함수 하나 (검증, 계산)",
+              "안 씀",
+              "경계값, 계산 실수"
+            ],
+            [
+              "통합",
+              "HTTP 요청 → 코드 → 실제 DB",
+              "진짜 DB",
+              "SQL 오류, 제약 위반, 트랜잭션, 동시성"
+            ],
+            [
+              "계약",
+              "API 응답 모양이 문서와 같은지",
+              "상황에 따라",
+              "FE와 어긋나는 변경"
+            ],
+            [
+              "E2E",
+              "브라우저부터 전체",
+              "진짜",
+              "연결 설정, 흐름 전체"
+            ]
+          ]
+        },
+        "notes": [
+          "DB를 mock하면 ‘쿼리를 호출했는가’는 확인해도 ‘쿼리가 맞는가’는 확인하지 못합니다. 8주차의 lost update는 mock으로는 절대 재현되지 않습니다. 서버의 핵심 로직은 실제 DB로 통합 테스트하는 것이 가성비가 좋습니다.",
+          "외부 결제·메일 API처럼 우리가 통제할 수 없는 것만 가짜로 바꿉니다."
+        ]
+      },
+      {
+        "title": "통합 테스트 코드 읽기",
+        "lead": "test/orders.test.ts는 실제 서버에 HTTP로 요청하고, 결과를 DB에서 직접 확인합니다.",
+        "code": "test('재고 4개에 동시 주문 20건이면 정확히 4건만 성공', async () => {\n  const results = await Promise.all(\n    Array.from({ length: 20 }, () => call('POST', '/orders', { productId, quantity: 1 })));\n  const ok = results.filter(r => r.status === 201).length;\n  const { rows } = await db.query('SELECT stock FROM products WHERE id = $1', [productId]);\n  assert.equal(ok, 4);\n  assert.equal(rows[0].stock, 0);\n});",
+        "file": "app/test/orders.test.ts",
+        "notes": [
+          "before()에서 테스트 전용 사용자와 상품(재고 5)을 새로 만듭니다. 다른 테스트나 이전 실행의 데이터에 영향을 받지 않게 하기 위해서입니다. 멱등 키 테스트가 1개를 쓰고, 동시 주문 테스트가 남은 4개를 두고 경쟁합니다.",
+          "Node.js 내장 테스트 러너(node:test)를 써서 추가 설치 없이 실행됩니다. Vitest·Jest를 써도 구조는 같습니다."
+        ]
+      },
+      {
+        "title": "실습: 통합 테스트 실행",
+        "lead": "서버와 DB가 떠 있는 상태에서 테스트를 실행합니다.",
+        "kind": "LAB",
+        "code": "npm start                 # 다른 터미널 (ORDER_MODE 없이)\nnpm test",
+        "notes": [
+          "4개 테스트: 로그인 없이 주문 401, 잘못된 입력 422와 에러 형식, 같은 멱등 키 두 번이면 주문 하나, 동시 주문 20건 중 정확히 4건 성공.",
+          "테스트가 서버를 직접 띄우지 않고 이미 떠 있는 서버(BASE_URL)에 요청하는 구조입니다. 실무에서는 테스트 시작 시 서버와 DB 컨테이너를 자동으로 띄우는 방식(Testcontainers, CI 서비스 컨테이너)을 많이 씁니다."
+        ],
+        "expected": "# tests 4 · # pass 4 · # fail 0",
+        "trouble": "ECONNREFUSED면 서버가 3000에서 떠 있지 않은 것입니다. 다른 포트라면 BASE_URL=http://localhost:3100 npm test처럼 지정합니다."
+      },
+      {
+        "title": "실습: 일부러 깨진 코드로 테스트 돌리기",
+        "lead": "테스트가 동시성 버그를 정말 잡는지, naive 모드로 확인합니다.",
+        "kind": "LAB",
+        "code": "# 서버를 끄고\nORDER_MODE=naive npm start\nnpm test\n# 확인 후 반드시 원래대로\nnpm start",
+        "notes": [
+          "4번째 테스트가 실패합니다. 성공해야 할 4건보다 많은 주문이 201을 받거나, 남은 재고가 0이 아닙니다. 1~3번 테스트는 통과합니다. 기능 테스트는 통과해도 동시성 테스트만 잡아내는 버그라는 뜻입니다.",
+          "‘테스트가 버그를 잡는지’를 확인하려고 일부러 코드를 망가뜨려 보는 것은 좋은 습관입니다. 항상 통과하는 테스트는 아무것도 검증하지 않을 수 있습니다."
+        ],
+        "expected": "naive: 4번째 테스트 fail (ok 값이 4보다 큼). safe로 되돌리면 다시 4개 모두 pass."
+      },
+      {
+        "title": "동시성 버그가 잘 안 보이는 이유",
+        "lead": "로컬에서 혼자 클릭해서는 두 요청이 ‘같은 순간’에 겹칠 일이 거의 없습니다.",
+        "cards": [
+          [
+            "타이밍",
+            "경쟁 구간이 수 밀리초라 사람 손으로는 재현이 어렵습니다. naive 코드에 20ms 대기를 넣은 이유입니다."
+          ],
+          [
+            "환경",
+            "운영은 여러 Pod·여러 연결·네트워크 지연이 있어 겹칠 확률이 훨씬 높습니다."
+          ],
+          [
+            "재현 방법",
+            "Promise.all로 동시에 보내기, 부하 테스트(13주차), 반복 실행."
+          ]
+        ],
+        "notes": [
+          "‘가끔 재고가 안 맞는다’, ‘가끔 같은 주문이 두 개’ 같은 보고는 동시성 버그일 가능성이 높습니다. 로그에서 같은 시각(수 ms 차이)에 같은 자원을 건드린 요청을 찾아보세요.",
+          "동시성 버그를 코드 리뷰로 찾을 때의 질문: ‘이 값을 읽은 뒤 쓰기 전까지, 다른 요청이 같은 값을 바꿀 수 있나?’"
+        ]
+      },
+      {
+        "title": "같은 요청이 두 번 오는 세 가지 경로",
+        "lead": "네트워크는 ‘최소 한 번’ 전달은 잘하지만 ‘정확히 한 번’은 보장하지 않습니다.",
+        "table": {
+          "headers": [
+            "경로",
+            "예",
+            "막는 곳"
+          ],
+          "rows": [
+            [
+              "사용자",
+              "더블 클릭, 뒤로 가기 후 다시 제출",
+              "FE 버튼 비활성화 + 서버 멱등 키"
+            ],
+            [
+              "네트워크·클라이언트 재시도",
+              "타임아웃 후 자동 재시도, 프록시 재시도",
+              "멱등 키 (6주차)"
+            ],
+            [
+              "큐 재전달",
+              "워커가 처리 후 확인 전에 죽음 → 다시 받음",
+              "멱등한 소비자 (11주차)"
+            ]
+          ]
+        },
+        "code": "// 동시에 같은 키가 두 번 오면 둘 다 '없음'을 볼 수 있으므로\n// UNIQUE (user_id, idempotency_key) 제약이 최종 방어선\nif (err.code === '23505' && idemKey) {\n  const prev = await pool.query('SELECT * FROM orders WHERE user_id = $1 AND idempotency_key = $2', ...);\n  return prev.rows[0];   // 먼저 성공한 주문을 돌려줌\n}",
+        "file": "app/src/app.ts",
+        "notes": [
+          "FE 버튼 비활성화는 사용자 경험을 위한 것이고, 서버의 정확성은 서버가 지켜야 합니다. 네트워크 재시도는 FE 코드와 상관없이 일어납니다.",
+          "23505는 PostgreSQL의 unique_violation 오류 코드입니다. 이 오류를 ‘서버 오류 500’으로 내보내지 않고 업무 의미(이미 있음)로 바꾸는 것이 포인트입니다."
+        ]
+      },
+      {
+        "title": "테스트가 서로 방해하지 않게",
+        "lead": "‘로컬에선 통과, CI에선 가끔 실패’의 대부분은 테스트끼리 데이터를 공유하기 때문입니다.",
+        "code": "# GitHub Actions에서 PostgreSQL을 서비스 컨테이너로 띄우는 예\nservices:\n  postgres:\n    image: postgres:17-alpine\n    env: { POSTGRES_USER: study, POSTGRES_PASSWORD: study, POSTGRES_DB: orders }\n    ports: ['5432:5432']\n    options: >-\n      --health-cmd \"pg_isready -U study\" --health-interval 2s --health-retries 20",
+        "notes": [
+          "실습 테스트는 매번 새 이메일(UUID)과 새 상품을 만들어 쓰므로 반복 실행해도 서로 영향이 없습니다. ‘상품 1번 재고가 100이라고 가정’하는 테스트는 다른 테스트가 1번을 주문하는 순간 깨집니다.",
+          "테스트 순서에 기대지 않기, 시간(now)에 기대는 단언 피하기, 고정된 포트·파일 이름 공유하지 않기도 같은 원리입니다."
+        ]
+      },
+      {
+        "title": "통합 테스트가 로컬에서는 항상 통과하는데 CI에서는 가끔 실패합니다. 무엇부터 의심할까요?",
+        "lead": "먼저 자신의 말로 답하고, 해설을 열어 비교해 보세요.",
+        "kind": "CHECK YOUR UNDERSTANDING",
+        "answer": "테스트 간 데이터 공유(같은 상품·계정을 여러 테스트가 사용), 실행 순서 의존, 시간에 의존하는 단언, 그리고 실제 동시성 버그를 의심합니다. CI는 테스트를 병렬로 돌리거나 더 느린 환경이라 타이밍이 달라집니다. 테스트마다 고유한 데이터를 만들게 바꾸고, 실패 로그의 requestId로 어떤 요청이 겹쳤는지 확인합니다.",
+        "notes": []
+      }
+    ],
+    "track": "basic"
+  },
+  {
+    "id": "11",
+    "short": "캐시와 비동기",
+    "title": "느린 일은 미루고, 같은 일은 한 번만",
+    "description": "Redis cache-aside와 무효화, 큐와 워커, 재시도·DLQ, 최소 한 번 전달과 멱등한 소비자를 실습합니다.",
+    "type": "개념 + 실습",
+    "part": "PART 3 · 운영과 확장",
+    "sources": [
+      [
+        "Redis 문서",
+        "https://redis.io/docs/latest/"
+      ],
+      [
+        "Redis · BRPOP",
+        "https://redis.io/docs/latest/commands/brpop/"
+      ],
+      [
+        "AWS · 캐싱 전략",
+        "https://docs.aws.amazon.com/AmazonElastiCache/latest/dg/Strategies.html"
+      ],
+      [
+        "AWS Builders' Library · Timeouts, retries and backoff with jitter",
+        "https://aws.amazon.com/builders-library/timeouts-retries-and-backoff-with-jitter/"
+      ]
+    ],
+    "slides": [
+      {
+        "title": "캐시는 어디에나 있습니다",
+        "lead": "FE에서 이미 쓰던 캐시들과, 서버에서 새로 만나는 캐시를 한 줄로 놓아 봅니다.",
+        "flow": [
+          "브라우저 캐시 (Cache-Control)",
+          "CDN",
+          "리버스 프록시",
+          "앱 메모리",
+          "Redis (공유 캐시)",
+          "DB 버퍼"
+        ],
+        "table": {
+          "headers": [
+            "위치",
+            "누가 공유하나",
+            "무효화"
+          ],
+          "rows": [
+            [
+              "브라우저 / CDN",
+              "사용자 한 명 / 모든 사용자",
+              "max-age 만료, 파일명 해시, CDN purge (3주차)"
+            ],
+            [
+              "앱 메모리 (Map)",
+              "그 Pod 하나",
+              "Pod마다 따로 → 서로 다른 값을 줄 수 있음"
+            ],
+            [
+              "Redis",
+              "모든 Pod",
+              "키 삭제 또는 TTL 만료"
+            ]
+          ]
+        },
+        "notes": [
+          "React Query·SWR의 staleTime과 같은 고민을 서버에서 합니다. ‘얼마나 오래된 값까지 보여 줘도 되나?’에 대한 답이 TTL입니다.",
+          "Pod가 여러 개인데 앱 메모리에 캐시하면 새로고침할 때마다 다른 Pod의 다른 값이 보일 수 있습니다. 공유 캐시(Redis)를 쓰는 이유입니다."
+        ]
+      },
+      {
+        "title": "cache-aside: 없으면 DB에서 가져와 넣어 두기",
+        "lead": "실습 앱의 GET /products/:id 코드입니다. 가장 흔한 캐시 패턴입니다.",
+        "code": "const key = `product:${id}`;\nconst cached = await cache.get(key).catch(() => null);   // 캐시 장애는 DB로 우회\nif (cached) { res.setHeader('X-Cache', 'HIT'); return JSON.parse(cached); }\n\nconst { rows } = await pool.query('SELECT ... FROM products WHERE id = $1', [id]);\nawait cache.set(key, JSON.stringify(rows[0]), 30).catch(() => undefined);  // TTL 30초\nres.setHeader('X-Cache', 'MISS');\n\n// 쓰기 쪽 (PATCH, 주문): DB를 먼저 바꾸고 캐시를 지움\nawait cache.del(`product:${id}`);",
+        "file": "app/src/app.ts",
+        "notes": [
+          "캐시 오류에 .catch를 붙인 이유: Redis가 죽어도 서비스는 느려질 뿐 멈추지 않아야 합니다. 캐시는 ‘있으면 빠른 것’이지 정답 저장소가 아닙니다.",
+          "쓰기 후에 캐시를 ‘갱신’하지 않고 ‘삭제’합니다. 두 요청이 동시에 갱신하면 순서가 꼬여 옛 값이 남을 수 있지만, 삭제는 다음 조회가 DB에서 새로 가져오게 합니다. 그래도 아주 짧은 틈은 남기 때문에 TTL을 함께 둡니다.",
+          "TTL은 ‘지우는 걸 깜빡해도 언젠가는 맞아지는’ 안전장치입니다. 재고처럼 정확해야 하는 값은 캐시 값으로 판단하지 않고 주문할 때 DB에서 확인합니다(8주차의 조건부 UPDATE)."
+        ]
+      },
+      {
+        "title": "실습: HIT / MISS와 무효화 확인",
+        "lead": "같은 상품을 두 번 조회하고, 주문으로 재고를 바꾼 뒤 다시 조회합니다.",
+        "kind": "LAB",
+        "code": "curl -s -i localhost:3000/products/3 | grep -iE 'x-cache|stock'   # MISS\ncurl -s -i localhost:3000/products/3 | grep -iE 'x-cache|stock'   # HIT\n\n# 주문하면 캐시가 지워짐 (5주차 jar 쿠키 사용)\ncurl -s -b jar -X POST localhost:3000/orders -H 'Content-Type: application/json' -d '{\"productId\":3,\"quantity\":1}' > /dev/null\ncurl -s -i localhost:3000/products/3 | grep -iE 'x-cache|stock'   # MISS, stock 1 감소\n\n# Redis에 저장된 값과 남은 TTL\ndocker compose exec redis redis-cli GET product:3\ndocker compose exec redis redis-cli TTL product:3",
+        "notes": [
+          "주문 코드에서 cache.del을 지우고 다시 해 보면, 30초 동안 옛 재고가 보입니다. ‘캐시 무효화를 빠뜨린 버그’가 어떤 모습인지 한 번 겪어 두면 실무에서 빨리 알아챕니다.",
+          "Redis를 멈춰 보세요(docker compose stop redis). 조회는 계속 200이고 항상 MISS가 됩니다. 확인 후 docker compose start redis."
+        ],
+        "expected": "MISS → HIT → (주문) → MISS와 재고 1 감소. TTL은 30 이하의 숫자.",
+        "trouble": "주문이 401이면 jar 쿠키가 만료되었거나 로그아웃한 상태입니다. 5주차 로그인 명령을 다시 실행하세요."
+      },
+      {
+        "title": "캐시가 만드는 장애들",
+        "lead": "캐시는 평소 DB를 보호하지만, 비워지는 순간 DB에 한꺼번에 부담을 줍니다.",
+        "table": {
+          "headers": [
+            "현상",
+            "상황",
+            "대응"
+          ],
+          "rows": [
+            [
+              "캐시 스탬피드",
+              "인기 키가 만료된 순간 수백 요청이 동시에 DB 조회",
+              "한 요청만 채우기(잠금), 만료 전 미리 갱신"
+            ],
+            [
+              "동시 만료",
+              "같은 TTL로 한꺼번에 넣은 키들이 같이 만료",
+              "TTL에 무작위 값(jitter) 더하기"
+            ],
+            [
+              "콜드 스타트",
+              "Redis 재시작·배포 직후 캐시가 비어 있음",
+              "점진적 트래픽, 미리 채우기"
+            ],
+            [
+              "없는 키 반복 조회",
+              "존재하지 않는 id로 계속 요청 → 항상 DB",
+              "‘없음’도 짧게 캐시"
+            ]
+          ]
+        },
+        "notes": [
+          "캐시 덕분에 DB가 버티고 있었다면, 캐시가 빠지는 순간이 곧 장애입니다. 13주차에 ‘캐시 없이도 몇 RPS까지 버티는지’를 측정해 두는 이유입니다.",
+          "Next.js의 fetch 캐시·ISR도 같은 문제를 겪습니다. 심화 S03에서 다룹니다."
+        ]
+      },
+      {
+        "title": "응답 전에 꼭 해야 하는 일만",
+        "lead": "주문 확인 메일은 주문이 성공한 뒤 몇 초 늦게 가도 됩니다. 사용자를 기다리게 할 이유가 없습니다.",
+        "flow": [
+          "POST /orders",
+          "트랜잭션 (재고·주문)",
+          "큐에 작업 넣기",
+          "201 응답",
+          "워커가 꺼내서 메일 발송"
+        ],
+        "code": "// src/app.ts: 주문 트랜잭션이 끝난 뒤 큐에 넣고 바로 응답\nawait cache.enqueue('jobs:order-created',\n  JSON.stringify({ orderId: order.id, userId, attempt: 0 }));\n\n// src/worker.ts: 별도 프로세스가 계속 꺼내서 처리\nconst item = await redis.brPop('jobs:order-created', 2);",
+        "file": "app/src/worker.ts",
+        "notes": [
+          "외부 메일 서버가 3초 걸리거나 장애가 나도 주문 API는 영향을 받지 않습니다. API와 워커는 따로 늘리고 줄일 수 있습니다(12주차 K8s 배포에서 Deployment가 분리된 이유).",
+          "실습은 단순하게 Redis 리스트(LPUSH/BRPOP)로 큐를 만들었습니다. 실무에서는 BullMQ, RabbitMQ, Kafka, SQS 같은 도구가 ‘처리 중 확인(ack)’, 지연 재시도, 모니터링을 제공합니다.",
+          "주의: 트랜잭션은 커밋됐는데 큐에 넣기 직전에 서버가 죽으면 메일 작업이 사라집니다. 이를 막으려면 같은 트랜잭션에서 outbox 테이블에 기록하고 별도 프로세스가 큐로 옮기는 아웃박스 패턴을 씁니다(심화 S04)."
+        ]
+      },
+      {
+        "title": "실습: 워커 실행과 재시도 · DLQ",
+        "lead": "워커를 띄우고, 일부러 실패율을 높여 재시도와 DLQ(실패 보관함)를 관찰합니다.",
+        "kind": "LAB",
+        "code": "# 터미널 A: 정상 워커\nnpm run worker\n# 주문을 하나 보내면 order_email_sent 로그\n\n# 터미널 A를 끄고 실패율 70%로 다시\nFAIL_RATE=0.7 npm run worker\n# 주문 5건 보내기\nfor i in 1 2 3 4 5; do curl -s -b jar -X POST localhost:3000/orders -H 'Content-Type: application/json' -d '{\"productId\":4,\"quantity\":1}' > /dev/null; done\n\n# 3번 실패한 작업은 DLQ로\ndocker compose exec redis redis-cli LRANGE jobs:order-created:dead 0 -1",
+        "notes": [
+          "로그에서 job_retry의 backoffMs가 400 → 800으로 늘어나는 것을 확인하세요. 지수 백오프입니다. 상대 서버가 장애일 때 바로바로 재시도하면 회복을 방해합니다.",
+          "3번 실패하면 jobs:order-created:dead로 옮겨집니다. DLQ에 쌓인 작업은 원인을 고친 뒤 다시 넣거나(redrive), 사람이 확인합니다. DLQ 길이는 알림을 걸어 둘 대표적인 지표입니다.",
+          "실무에서는 여러 워커가 동시에 재시도하는 시점이 겹치지 않도록 백오프에 무작위 값(jitter)을 더합니다."
+        ],
+        "expected": "FAIL_RATE=0.7에서 job_retry 로그 여러 줄, 일부는 order_email_sent, 일부는 job_dead_lettered. LRANGE에 error 필드가 있는 작업.",
+        "trouble": "아무 로그도 없으면 주문이 409(재고 소진)였을 수 있습니다. 다른 productId로 바꿔 보세요. 실패가 0이면 확률 탓이니 주문을 더 보냅니다."
+      },
+      {
+        "title": "최소 한 번 전달 → 소비자는 멱등하게",
+        "lead": "큐는 ‘한 번도 안 가는 것’을 막으려고 ‘두 번 가는 것’을 허용합니다.",
+        "cards": [
+          [
+            "최대 한 번",
+            "꺼내자마자 지움. 처리 중 죽으면 작업이 사라짐. (실습의 BRPOP 방식)"
+          ],
+          [
+            "최소 한 번",
+            "처리 끝나고 확인(ack). 확인 전에 죽으면 다시 전달되어 중복 처리 가능."
+          ],
+          [
+            "정확히 한 번",
+            "네트워크로는 보장하기 어렵습니다. ‘최소 한 번 + 멱등한 처리’로 효과를 냅니다."
+          ]
+        ],
+        "code": "-- 멱등한 소비자: 이미 처리한 작업이면 건너뜀\nINSERT INTO processed_jobs (job_key) VALUES ('order-created:42')\nON CONFLICT (job_key) DO NOTHING\nRETURNING job_key;     -- 행이 없으면 이미 처리됨 → 메일 보내지 않기",
+        "notes": [
+          "실습 워커는 BRPOP으로 꺼내는 순간 큐에서 지우므로, 처리 도중 워커가 죽으면 그 작업은 사라집니다(최대 한 번). 실무 큐 도구들은 처리 중 목록에 두었다가 확인되면 지우는 방식으로 최소 한 번을 제공합니다.",
+          "6주차의 멱등 키, 10주차의 UNIQUE 방어선과 같은 원리입니다. ‘같은 일이 두 번 와도 결과가 한 번과 같게’는 서버 개발에서 계속 반복되는 주제입니다."
+        ]
+      },
+      {
+        "title": "상품 가격을 수정한 뒤 캐시를 지우는 코드를 빠뜨렸습니다. TTL은 30초입니다. 사용자는 어떤 현상을 보게 되고, 주문 금액은 어떻게 될까요?",
+        "lead": "먼저 자신의 말로 답하고, 해설을 열어 비교해 보세요.",
+        "kind": "CHECK YOUR UNDERSTANDING",
+        "answer": "최대 30초 동안 상품 상세에 옛 가격이 보입니다. 주문 금액은 실습 앱에서 주문 트랜잭션 안의 UPDATE … RETURNING price로 DB의 현재 가격을 읽어 계산하므로 새 가격으로 저장됩니다. 그래서 화면 가격과 결제 금액이 달라질 수 있습니다. 돈·재고처럼 정확해야 하는 판단은 캐시가 아니라 DB 값으로 하고, 쓰기 후 캐시 삭제를 테스트로 확인해야 합니다.",
+        "notes": []
+      }
+    ],
+    "track": "basic"
+  },
+  {
+    "id": "12",
+    "short": "관측성과 배포",
+    "title": "운영 중인 서버를 들여다보는 법",
+    "description": "로그·메트릭·트레이스, RED와 SLO, 헬스 체크와 우아한 종료, 실습 앱을 K8s 매니페스트로 배포하는 흐름을 봅니다.",
+    "type": "개념 + 실습",
+    "part": "PART 3 · 운영과 확장",
+    "sources": [
+      [
+        "Google SRE Book · Monitoring",
+        "https://sre.google/sre-book/monitoring-distributed-systems/"
+      ],
+      [
+        "Google SRE Workbook · Implementing SLOs",
+        "https://sre.google/workbook/implementing-slos/"
+      ],
+      [
+        "Prometheus · Histograms",
+        "https://prometheus.io/docs/practices/histograms/"
+      ],
+      [
+        "OpenTelemetry 문서",
+        "https://opentelemetry.io/docs/"
+      ],
+      [
+        "Kubernetes · Pod 종료",
+        "https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/#pod-termination"
+      ]
+    ],
+    "slides": [
+      {
+        "title": "관측성의 세 가지 재료",
+        "lead": "‘지금 괜찮은가?’는 메트릭, ‘무슨 일이 있었나?’는 로그, ‘어디서 느렸나?’는 트레이스가 답합니다.",
+        "table": {
+          "headers": [
+            "",
+            "메트릭",
+            "로그",
+            "트레이스"
+          ],
+          "rows": [
+            [
+              "모양",
+              "시간별 숫자 (카운터, 분포)",
+              "사건 한 줄 (JSON)",
+              "요청 하나의 구간별 시간"
+            ],
+            [
+              "잘하는 일",
+              "추세, 알림, 대시보드",
+              "특정 요청의 상세",
+              "서비스 여러 개를 거친 지연 분석"
+            ],
+            [
+              "비용",
+              "낮음 (집계)",
+              "높음 (양이 많음)",
+              "중간 (보통 샘플링)"
+            ],
+            [
+              "실습 앱",
+              "/metrics",
+              "JSON 로그 + requestId",
+              "(개념만) OpenTelemetry"
+            ]
+          ]
+        },
+        "notes": [
+          "FE의 Web Vitals 대시보드(메트릭), Sentry 오류 상세(로그), 성능 탭의 워터폴(트레이스)과 비슷하게 생각하면 됩니다.",
+          "requestId를 로그에 남긴 것(5주차)은 가장 단순한 트레이싱입니다. OpenTelemetry는 이 ID를 서비스 사이에 traceparent 헤더로 전달하고, 구간(span)마다 시간을 기록합니다."
+        ]
+      },
+      {
+        "title": "RED: API 서버에서 먼저 볼 세 숫자",
+        "lead": "Rate(초당 요청 수), Errors(오류 비율), Duration(응답 시간 분포). 라우트별로 봅니다.",
+        "code": "curl -s localhost:3000/metrics | grep -E 'http_requests_total|duration_seconds_(bucket|count)' | grep 'products/:id' | head\n\n# http_requests_total{method=\"GET\",route=\"/products/:id\",status=\"200\"} 120          ← Rate·Errors\n# http_request_duration_seconds_bucket{...,le=\"0.05\"} 118                          ← Duration\n# http_request_duration_seconds_bucket{...,le=\"0.1\"}  120",
+        "file": "app/src/metrics.ts",
+        "notes": [
+          "버킷(le=\"0.05\")은 ‘50ms 이하로 끝난 요청 수’입니다. 이 누적 분포로 p95·p99를 계산합니다. Prometheus가 주기적으로 /metrics를 가져가(scrape) 저장하고, Grafana가 그래프로 그립니다.",
+          "메트릭 이름 옆의 라벨에 route 패턴을 쓰고 실제 경로(/products/7)를 쓰지 않았습니다. 라벨 값 종류가 늘어나는 만큼 저장할 시계열이 늘기 때문입니다(5주차).",
+          "자원 쪽은 USE(Utilization, Saturation, Errors)로 봅니다. 실습 앱의 db_pool_waiting이 대표적인 포화(Saturation) 지표입니다."
+        ]
+      },
+      {
+        "title": "평균이 아니라 백분위수로",
+        "lead": "평균 응답 시간은 느린 사용자를 숨깁니다.",
+        "table": {
+          "headers": [
+            "지표",
+            "뜻",
+            "예: 100건 중 95건 20ms, 5건 2초"
+          ],
+          "rows": [
+            [
+              "평균",
+              "전체 합 ÷ 개수",
+              "약 119ms → ‘괜찮아 보임’"
+            ],
+            [
+              "p50 (중앙값)",
+              "절반이 이보다 빠름",
+              "20ms"
+            ],
+            [
+              "p95",
+              "95%가 이보다 빠름",
+              "20ms 근처 → 경계"
+            ],
+            [
+              "p99",
+              "99%가 이보다 빠름",
+              "2초 → 100명 중 1명은 2초"
+            ]
+          ]
+        },
+        "notes": [
+          "페이지 하나가 API를 10번 호출하면, 그중 하나라도 p99에 걸릴 확률이 약 10%입니다. 화면 하나의 체감 속도는 API의 꼬리 지연(tail latency)이 결정합니다.",
+          "LCP·INP에서 p75를 보던 것처럼, 서버는 보통 p95·p99를 봅니다. 13주차 k6 결과도 같은 방식으로 읽습니다."
+        ]
+      },
+      {
+        "title": "SLO: ‘충분히 좋다’를 숫자로 약속하기",
+        "lead": "SLI(측정 지표) → SLO(목표) → 에러 버짓(허용 실패량) 순서로 정합니다.",
+        "table": {
+          "headers": [
+            "단계",
+            "예 (주문 API)"
+          ],
+          "rows": [
+            [
+              "SLI",
+              "POST /orders 중 500 미만으로 500ms 안에 끝난 요청 비율"
+            ],
+            [
+              "SLO",
+              "30일 동안 99.5% 이상"
+            ],
+            [
+              "에러 버짓",
+              "0.5% = 100만 건 중 5,000건까지 실패·지연 허용"
+            ],
+            [
+              "버짓을 다 쓰면",
+              "새 기능 배포를 멈추고 안정화 작업 우선"
+            ]
+          ]
+        },
+        "notes": [
+          "100%를 목표로 하면 아무것도 바꿀 수 없습니다. 에러 버짓은 ‘이만큼은 실패해도 된다’는 합의라서, 배포 속도와 안정성 사이의 논쟁을 숫자로 바꿔 줍니다.",
+          "알림도 SLO 기준으로 겁니다. ‘CPU 80%’보다 ‘이 속도면 3일 안에 에러 버짓이 바닥난다’가 사용자 영향과 더 직접적으로 연결됩니다.",
+          "13주차 k6 thresholds(p95<500 등)는 이 SLO를 테스트 통과 조건으로 옮긴 것입니다."
+        ]
+      },
+      {
+        "title": "헬스 체크 두 종류: 살아 있나, 받을 준비가 됐나",
+        "lead": "/healthz는 프로세스만, /readyz는 의존성(DB·Redis)까지 확인합니다. K8s Probe에 연결합니다.",
+        "code": "# k8s/api.yaml\nreadinessProbe:                # 실패하면 Service 대상에서 빠짐 (트래픽 안 받음)\n  httpGet: {path: /readyz, port: 3000}\n  periodSeconds: 5\nlivenessProbe:                 # 실패하면 컨테이너 재시작\n  httpGet: {path: /healthz, port: 3000}\n  periodSeconds: 10\n  failureThreshold: 3",
+        "file": "app/k8s/api.yaml",
+        "notes": [
+          "livenessProbe에 DB 확인을 넣으면, DB가 잠깐 느려졌을 때 모든 Pod가 동시에 재시작되어 장애를 키웁니다. 재시작으로 고칠 수 있는 문제(프로세스 멈춤)만 liveness로 봅니다. K8s 과정 심화 A01과 같은 내용입니다.",
+          "readyz는 종료 중(draining)일 때도 503을 돌려줍니다. 다음 장의 우아한 종료와 연결됩니다."
+        ]
+      },
+      {
+        "title": "우아한 종료: 배포 중에도 요청을 잃지 않기",
+        "lead": "SIGTERM을 받으면 새 요청을 그만 받고, 처리 중인 요청을 끝낸 뒤 연결을 정리하고 종료합니다.",
+        "flow": [
+          "SIGTERM",
+          "readyz 503 (draining)",
+          "SHUTDOWN_DELAY_MS 대기",
+          "server.close: 새 연결 거부",
+          "진행 중 요청 완료",
+          "DB·Redis 연결 종료 → exit"
+        ],
+        "code": "// src/server.ts\nasync function shutdown(signal) {\n  draining = true;                                       // readyz가 503을 반환\n  await new Promise(r => setTimeout(r, delay));          // 엔드포인트에서 빠질 시간\n  server.close(async () => { await pool.end(); await redis.quit(); process.exit(0); });\n  server.closeIdleConnections();                         // keep-alive로 놀고 있는 연결 정리\n  setTimeout(() => process.exit(1), 20_000).unref();     // 그래도 안 끝나면 강제 종료\n}",
+        "file": "app/src/server.ts",
+        "notes": [
+          "K8s는 Pod 종료와 ‘Service 대상에서 제거’를 동시에 시작합니다. 제거가 반영되기 전에 프로세스가 먼저 닫히면 그 사이 들어온 요청이 실패합니다. 그래서 잠깐 기다리는 지연(실습 배포는 5초)을 둡니다.",
+          "강제 종료 타이머(20초)는 terminationGracePeriodSeconds(기본 30초)보다 짧아야 합니다. 그래야 K8s가 SIGKILL로 죽이기 전에 앱이 스스로 정리 로그를 남깁니다.",
+          "워커도 SIGTERM을 받으면 새 작업을 꺼내지 않고, 처리 중인 작업을 마친 뒤 종료합니다(worker.ts의 running 플래그)."
+        ]
+      },
+      {
+        "title": "실습: 종료 중 요청이 어떻게 되는지 보기",
+        "lead": "느린 요청을 보내 놓고 서버에 종료 신호를 보냅니다.",
+        "kind": "LAB",
+        "code": "# 터미널 A\nDEBUG_ROUTES=true SHUTDOWN_DELAY_MS=3000 npm start\n\n# 터미널 B: 2초 걸리는 요청을 보내 둠\ncurl -s -w ' %{http_code}\\n' 'localhost:3000/debug/wait?ms=2000' &\n# 곧바로 종료 신호 (서버 PID에 SIGTERM)\nkill -TERM $(lsof -tiTCP:3000 -sTCP:LISTEN)\nsleep 1; curl -s -i localhost:3000/readyz | head -1     # 503: 종료 중\nwait",
+        "notes": [
+          "서버 로그 순서: shutdown_start(delayMs 3000) → (진행 중 요청 200 완료) → shutdown_done. 진행 중이던 요청은 실패하지 않습니다.",
+          "SHUTDOWN_DELAY_MS 동안 readyz는 503이지만 서버는 아직 요청을 처리합니다. 로드밸런서가 이 Pod를 빼는 동안 들어온 요청도 정상 처리하기 위해서입니다."
+        ],
+        "expected": "느린 요청은 200으로 끝나고, 종료 중 readyz는 503, 로그에 shutdown_done.",
+        "trouble": "lsof가 없으면 서버 터미널에서 Ctrl+C(SIGINT)를 눌러도 같은 종료 함수가 실행됩니다. Windows에서는 WSL을 권장합니다."
+      },
+      {
+        "title": "K8s로 배포하기: 지금까지 배운 것의 합",
+        "lead": "실습 앱의 k8s/ 폴더는 PART 1~3의 내용을 매니페스트로 옮긴 것입니다.",
+        "table": {
+          "headers": [
+            "매니페스트 설정",
+            "배운 주차"
+          ],
+          "rows": [
+            [
+              "Service → 컨테이너 3000, 앱은 0.0.0.0에 바인딩",
+              "1주차 (바인딩), K8s 과정"
+            ],
+            [
+              "DATABASE_URL·비밀번호를 Secret으로",
+              "5주차 (설정 분리)"
+            ],
+            [
+              "migrate Job을 API보다 먼저",
+              "7주차 (마이그레이션)"
+            ],
+            [
+              "DB_POOL_MAX=5 × replicas 2",
+              "8주차 (커넥션 풀)"
+            ],
+            [
+              "api와 worker Deployment 분리",
+              "11주차 (비동기)"
+            ],
+            [
+              "readiness /readyz, liveness /healthz, SHUTDOWN_DELAY_MS",
+              "12주차"
+            ],
+            [
+              "maxUnavailable: 0, resources requests·limits",
+              "K8s 과정 9주차·심화"
+            ]
+          ]
+        },
+        "code": "docker build -t ns-orders:v1 .\nminikube image load ns-orders:v1\nkubectl apply -f k8s/namespace.yaml\nkubectl apply -f k8s/postgres.yaml -f k8s/redis.yaml\nkubectl apply -f k8s/api.yaml\nkubectl -n orders get pods -w\nkubectl -n orders port-forward svc/api 3000:80",
+        "file": "app/k8s/api.yaml",
+        "notes": [
+          "이 매니페스트는 학습용입니다. 실습 PostgreSQL은 StatefulSet 하나로 띄웠지만, 운영에서는 백업·복제·업그레이드를 고려해 관리형 DB나 검증된 오퍼레이터를 쓰는 경우가 많습니다.",
+          "API 이미지(Dockerfile)는 node:22-alpine 위에 npm ci --omit=dev로 운영 의존성만 설치하고, root가 아닌 node 사용자로 실행합니다.",
+          "제작 환경에서는 Docker로 이미지 빌드와 컨테이너 실행까지 확인했고, 매니페스트는 문법 검증까지 했습니다. 클러스터에서 막히면 K8s 과정의 describe·logs·events 순서로 확인하세요."
+        ]
+      },
+      {
+        "title": "readinessProbe와 livenessProbe 둘 다 DB 연결을 확인하도록 /readyz로 설정했습니다. DB가 30초 동안 느려지면 무슨 일이 생길까요?",
+        "lead": "먼저 자신의 말로 답하고, 해설을 열어 비교해 보세요.",
+        "kind": "CHECK YOUR UNDERSTANDING",
+        "answer": "readiness 실패로 모든 Pod가 Service에서 빠지고, liveness 실패로 모든 Pod가 재시작됩니다. DB가 회복되어도 Pod들이 동시에 다시 뜨며 연결을 맺어 DB에 부담을 더 줍니다. 재시작으로 해결되지 않는 의존성 장애는 liveness에 넣지 않고, liveness는 프로세스 자체가 응답하는지만 확인해야 합니다.",
+        "notes": []
+      }
+    ],
+    "track": "basic"
+  },
+  {
+    "id": "13",
+    "short": "성능 측정과 부하 테스트",
+    "title": "‘빠르다’를 숫자로 말하기",
+    "description": "처리량·지연·동시성의 관계, 테스트 종류, k6로 스모크·부하·스파이크·병목 테스트를 실행하고 결과를 해석합니다.",
+    "type": "실습 + 파이널",
+    "part": "PART 3 · 운영과 확장",
+    "sources": [
+      [
+        "k6 문서",
+        "https://grafana.com/docs/k6/latest/"
+      ],
+      [
+        "k6 · 테스트 종류",
+        "https://grafana.com/docs/k6/latest/testing-guides/test-types/"
+      ],
+      [
+        "k6 · Open and closed models",
+        "https://grafana.com/docs/k6/latest/using-k6/scenarios/concepts/open-vs-closed/"
+      ],
+      [
+        "k6 · Thresholds",
+        "https://grafana.com/docs/k6/latest/using-k6/thresholds/"
+      ],
+      [
+        "Little's law",
+        "https://en.wikipedia.org/wiki/Little%27s_law"
+      ]
+    ],
+    "slides": [
+      {
+        "title": "FE 성능과 서버 성능은 질문이 다릅니다",
+        "lead": "Lighthouse는 ‘한 사용자가 얼마나 빨리 보나’를, 부하 테스트는 ‘많은 사용자가 동시에 오면 버티나’를 봅니다.",
+        "table": {
+          "headers": [
+            "",
+            "FE 성능 (Lighthouse, Web Vitals)",
+            "서버 부하 테스트"
+          ],
+          "rows": [
+            [
+              "질문",
+              "이 페이지가 한 명에게 빠른가",
+              "N명이 동시에 와도 기준을 지키나"
+            ],
+            [
+              "주요 지표",
+              "LCP, INP, CLS",
+              "처리량(RPS), p95·p99 지연, 오류율"
+            ],
+            [
+              "무엇이 바뀌나",
+              "번들, 이미지, 렌더링",
+              "동시 요청 수, 대기열, 자원 포화"
+            ],
+            [
+              "대표 도구",
+              "Lighthouse, DevTools",
+              "k6, JMeter, Gatling, Locust"
+            ]
+          ]
+        },
+        "notes": [
+          "서버 응답이 혼자 쓸 때 50ms여도, 동시에 200명이 오면 대기열이 생겨 1초가 될 수 있습니다. 이 변화는 혼자 테스트해서는 보이지 않습니다.",
+          "이 장의 실습은 k6를 씁니다. JavaScript로 시나리오를 쓰기 때문에 FE 개발자에게 익숙합니다. k6가 없으면 Docker 이미지로 실행합니다."
+        ]
+      },
+      {
+        "title": "처리량 · 지연 · 동시성의 관계",
+        "lead": "리틀의 법칙: 동시에 처리 중인 요청 수 = 초당 요청 수 × 평균 응답 시간.",
+        "code": "동시 처리 중 = 처리량 × 응답 시간\n\n  100 RPS × 0.05초 =   5개가 동시에 처리 중\n  100 RPS × 0.5초  =  50개 → DB 풀 10개면 40개가 대기\n  100 RPS × 2초    = 200개 → 대기열 폭발, 타임아웃",
+        "notes": [
+          "응답 시간이 늘면 같은 트래픽에서도 동시에 붙잡고 있는 자원(연결, 메모리, 풀)이 늘어납니다. 그래서 하나가 느려지면 연쇄적으로 다른 것도 느려집니다.",
+          "자원 사용률이 100%에 가까워지면 대기 시간은 직선이 아니라 급격히 늘어납니다. 그래서 운영 목표는 한계의 60~70% 정도로 잡습니다. 이 장의 병목 실습에서 직접 봅니다."
+        ]
+      },
+      {
+        "title": "테스트 종류: 무엇을 알고 싶은가",
+        "lead": "부하 테스트는 하나가 아닙니다. 질문에 맞는 모양을 고릅니다.",
+        "table": {
+          "headers": [
+            "종류",
+            "모양",
+            "알고 싶은 것",
+            "실습 파일"
+          ],
+          "rows": [
+            [
+              "스모크",
+              "1명, 짧게",
+              "스크립트·서버가 정상인가",
+              "k6/smoke.js"
+            ],
+            [
+              "부하 (average load)",
+              "목표 RPS로 유지",
+              "평소 트래픽에서 SLO를 지키나",
+              "k6/load.js"
+            ],
+            [
+              "스트레스",
+              "목표 이상으로 단계적 증가",
+              "어디서 무너지나 (한계점)",
+              "load.js의 RATE를 올려 반복"
+            ],
+            [
+              "스파이크",
+              "갑자기 10배",
+              "급증을 버티고 회복하나",
+              "k6/spike.js"
+            ],
+            [
+              "소크 (soak)",
+              "평소 부하로 몇 시간",
+              "메모리 누수, 연결 고갈",
+              "(심화 S01)"
+            ]
+          ]
+        },
+        "notes": [
+          "항상 스모크부터 합니다. 스크립트 오류(잘못된 URL, 로그인 실패)를 부하 테스트 결과로 착각하지 않기 위해서입니다.",
+          "운영 서버에 부하 테스트를 하면 실제 사용자에게 영향을 줍니다. 별도 환경에서 하고, 부득이하면 사전 공지와 중단 기준을 정해 둡니다. 외부 결제·메일 API를 부하 테스트로 호출하지 않도록 가짜로 바꿉니다."
+        ]
+      },
+      {
+        "title": "닫힌 모델과 열린 모델",
+        "lead": "‘사용자 N명이 반복’과 ‘초당 N건 도착’은 서버가 느려졌을 때 결과가 완전히 다릅니다.",
+        "table": {
+          "headers": [
+            "",
+            "닫힌 모델 (VU 수 고정)",
+            "열린 모델 (도착률 고정)"
+          ],
+          "rows": [
+            [
+              "k6 executor",
+              "constant-vus, ramping-vus",
+              "constant-arrival-rate, ramping-arrival-rate"
+            ],
+            [
+              "서버가 느려지면",
+              "VU가 응답을 기다리느라 요청도 줄어듦",
+              "요청은 계속 같은 속도로 도착"
+            ],
+            [
+              "결과",
+              "부하가 저절로 줄어 문제가 가려짐",
+              "대기열이 쌓이는 모습이 그대로 드러남"
+            ],
+            [
+              "맞는 상황",
+              "동시 접속자 수가 정해진 시스템",
+              "인터넷 서비스 대부분"
+            ]
+          ]
+        },
+        "notes": [
+          "실제 사용자는 서버가 느리다고 덜 오지 않습니다. 오히려 새로고침으로 더 옵니다. 그래서 실습 시나리오는 대부분 arrival-rate(열린 모델)를 씁니다.",
+          "열린 모델에서 maxVUs에 도달하면 k6가 ‘Insufficient VUs’ 경고를 냅니다. 서버가 너무 느려 요청을 보낼 VU가 모자란 상태이므로, 그 자체로 과부하 신호입니다."
+        ]
+      },
+      {
+        "title": "실습 ①: 스모크 테스트",
+        "lead": "서버가 떠 있는 상태에서 1명으로 20초 동안 실행합니다.",
+        "kind": "LAB",
+        "code": "# k6가 설치되어 있으면\nk6 run k6/smoke.js\n\n# 없으면 Docker로 (macOS·Windows Docker Desktop)\ndocker run --rm -i -e BASE_URL=http://host.docker.internal:3000 grafana/k6:0.57.0 run - < k6/smoke.js\n# Linux Docker Engine: --add-host=host.docker.internal:host-gateway 추가",
+        "file": "app/k6/smoke.js",
+        "notes": [
+          "Docker로 실행할 때 BASE_URL이 localhost가 아닌 이유: 컨테이너 안의 localhost는 컨테이너 자신입니다(1주차). host.docker.internal이 내 컴퓨터를 가리킵니다.",
+          "결과 맨 아래 THRESHOLDS 부분에서 http_req_failed rate==0, checks rate==1 옆에 ✓가 있으면 통과입니다. 하나라도 ✗면 k6가 0이 아닌 종료 코드를 반환해 CI에서 실패로 처리할 수 있습니다."
+        ],
+        "expected": "checks 100%, http_req_failed 0.00%, 반복(iterations) 약 20회.",
+        "trouble": "connection refused면 서버가 0.0.0.0이 아니라 127.0.0.1에 바인딩되었거나(Docker 실행 시), 3000 포트가 아닙니다. 1주차 내용을 확인하세요."
+      },
+      {
+        "title": "실습 ②: 목표 RPS 부하 테스트 읽기",
+        "lead": "조회 RATE, 주문 RATE/10으로 1분 40초 동안 실행하고, 결과 요약을 읽습니다.",
+        "kind": "LAB",
+        "code": "RATE=30 k6 run k6/load.js\n# 또는 (Docker)\ndocker run --rm -i -e BASE_URL=http://host.docker.internal:3000 -e RATE=30 grafana/k6:0.57.0 run - < k6/load.js\n\n# 결과에서 볼 줄\n#   http_req_duration{name:GET /products/:id} ... p(95)=54.53ms\n#   http_req_duration{name:POST /orders}      ... p(95)=192.73ms\n#   http_req_failed ............................ 0.00%  ✓ 0  ✗ 2777\n#   http_reqs .................................. 2777   ~27/s",
+        "file": "app/k6/load.js",
+        "notes": [
+          "위 숫자는 제작 환경(노트북, Docker Desktop)에서 RATE=30으로 측정한 한 번의 결과입니다. 내 결과와 비교하기보다 ‘조회와 주문의 p95가 왜 다를까’를 생각해 보세요. 주문은 트랜잭션·행 잠금·캐시 삭제·큐 쓰기를 거칩니다.",
+          "http_req_failed의 ✓ 0 ✗ 2777은 ‘실패 0건, 실패 아님 2777건’이라는 뜻입니다. 처음 보면 헷갈리는 표기입니다.",
+          "재고가 떨어지면 주문이 409가 됩니다. 스크립트의 responseCallback으로 409를 기대한 응답으로 표시해 오류율에 넣지 않았습니다. 무엇을 ‘실패’로 셀지 정하는 것도 테스트 설계입니다.",
+          "같은 RATE로 두세 번 실행해 결과가 얼마나 흔들리는지 보세요. 한 번의 결과로 결론 내리지 않는 습관이 중요합니다."
+        ],
+        "expected": "thresholds 3개 모두 ✓. RATE를 올리면 어느 지점부터 p95가 급격히 늘어납니다.",
+        "trouble": "setup에서 ‘로그인 실패’가 나면 서버·DB가 떠 있는지, 회원가입이 되는지 curl로 먼저 확인합니다. 결과가 계속 실패면 RATE를 낮춰 스모크 수준부터 다시 시작합니다."
+      },
+      {
+        "title": "실습 ③: 스파이크와 회복",
+        "lead": "초당 20건에서 5초 만에 200건으로 늘렸다가 되돌립니다. 버티는지, 끝난 뒤 원래 속도로 돌아오는지 봅니다.",
+        "kind": "LAB",
+        "code": "k6 run k6/spike.js\n# 실행 중 다른 터미널에서 풀 상태 관찰\nwhile true; do curl -s localhost:3000/metrics | grep -E '^db_pool_(total|waiting)'; sleep 1; done",
+        "file": "app/k6/spike.js",
+        "notes": [
+          "급증 구간에 db_pool_waiting이 0보다 커지는지 보세요. 커지면 DB 연결이 병목이라는 뜻입니다. 목록 조회는 캐시를 쓰지 않아 모든 요청이 DB로 갑니다.",
+          "스파이크 테스트의 핵심은 ‘끝난 뒤’입니다. 급증이 지나갔는데도 응답이 느리다면 쌓인 대기열, 메모리, 재시도 폭주가 남아 있다는 신호입니다.",
+          "실제 대응은 미리 여유 용량 두기, 오토스케일링(Pod가 뜨는 데 걸리는 시간 고려), 앞단의 rate limit·대기열, 캐시입니다."
+        ],
+        "expected": "로컬에서는 대부분 thresholds(오류율 5% 미만)를 통과하지만, 급증 구간의 p95가 평소보다 크게 늘어납니다."
+      },
+      {
+        "title": "실습 ④: 병목 찾기 — 기다리기 vs 막기",
+        "lead": "같은 초당 8건, 같은 100ms라도 ‘I/O를 기다리는 것’과 ‘CPU로 이벤트 루프를 막는 것’은 서버 전체에 주는 영향이 다릅니다.",
+        "kind": "LAB",
+        "code": "DEBUG_ROUTES=true npm start\n\nMODE=wait  k6 run k6/bottleneck.js\nMODE=block k6 run k6/bottleneck.js\nMODE=block RATE=12 k6 run k6/bottleneck.js    # 처리 능력(초당 10건) 초과",
+        "file": "app/k6/bottleneck.js",
+        "table": {
+          "headers": [
+            "조건 (제작 환경 측정)",
+            "가벼운 /healthz p95",
+            "해석"
+          ],
+          "rows": [
+            [
+              "MODE=wait, 8건/s",
+              "2.26ms",
+              "기다리는 동안 루프가 다른 요청 처리"
+            ],
+            [
+              "MODE=block, 8건/s",
+              "101.45ms",
+              "healthz가 100ms 계산 뒤에 줄을 섬"
+            ],
+            [
+              "MODE=block, 12건/s",
+              "계속 증가 → 실패",
+              "처리 능력보다 많이 도착 → 대기열 무한 증가"
+            ]
+          ]
+        },
+        "notes": [
+          "block은 100ms 동안 동기 계산을 하므로 1초에 최대 10건만 처리할 수 있습니다. 8건이면 사용률 약 80%, 12건이면 120%입니다. 사용률이 100%를 넘으면 대기열은 줄어들 수 없습니다. 이 장의 리틀의 법칙이 그대로 보입니다.",
+          "실무에서 루프를 막는 대표적인 코드: 큰 JSON.parse·stringify, 동기 crypto(pbkdf2Sync 등), 거대한 배열 정렬, 정규식 백트래킹, 이미지 처리. 이런 작업은 worker_threads나 별도 서비스로 분리합니다(심화 S01).",
+          "‘어떤 엔드포인트가 느린가’를 찾는 순서: k6 결과의 라우트별 p95 → /metrics의 라우트별 분포 → 로그의 느린 requestId → (DB면) EXPLAIN, (CPU면) 프로파일러."
+        ],
+        "expected": "wait에서는 healthz threshold ✓, block에서는 ✗. RATE=12에서는 Insufficient VUs 경고나 연결 오류가 날 수 있습니다.",
+        "trouble": "block에서도 healthz가 빠르다면 DEBUG_ROUTES=true로 띄웠는지, /debug/block이 404를 반환하지 않는지 curl로 확인합니다."
+      },
+      {
+        "title": "결과를 보고서로 남기는 법",
+        "lead": "숫자만이 아니라 조건과 해석을 함께 적어야 다음 사람이 재현하고 비교할 수 있습니다.",
+        "table": {
+          "headers": [
+            "항목",
+            "예"
+          ],
+          "rows": [
+            [
+              "환경",
+              "M2 노트북, Docker Desktop, PostgreSQL 17 로컬, 서버 1개, DB_POOL_MAX 10"
+            ],
+            [
+              "시나리오",
+              "조회 30 RPS + 주문 3 RPS, 열린 모델, 1분 유지 구간"
+            ],
+            [
+              "기준(SLO)",
+              "조회 p95 < 200ms, 주문 p95 < 500ms, 오류율 < 1%"
+            ],
+            [
+              "결과",
+              "조회 p95 54ms, 주문 p95 193ms, 오류 0%, 3회 실행 편차 ±15%"
+            ],
+            [
+              "관찰",
+              "주문 RATE 6부터 db_pool_waiting 증가, p95 급증"
+            ],
+            [
+              "다음 행동",
+              "풀 크기 조정 전에 주문 트랜잭션 길이부터 측정"
+            ]
+          ]
+        },
+        "notes": [
+          "로컬 노트북에서 부하 테스트를 하면 k6와 서버, DB가 같은 CPU를 나눠 씁니다. 절대 숫자보다 ‘변경 전후의 상대 비교’와 ‘어느 지점에서 무너지는가’에 의미를 둡니다.",
+          "k6 결과를 JSON으로 저장하려면 --summary-export=summary.json을 붙입니다. CI에서 thresholds를 걸어 두면 성능 회귀를 PR 단계에서 잡을 수 있습니다."
+        ]
+      },
+      {
+        "title": "RATE를 10씩 올리며 부하 테스트를 했더니 60 RPS까지는 p95가 80ms였고, 70 RPS에서 갑자기 2초가 되었습니다. 이 서버의 운영 목표 RPS는 얼마로 잡는 게 좋을까요?",
+        "lead": "먼저 자신의 말로 답하고, 해설을 열어 비교해 보세요.",
+        "kind": "CHECK YOUR UNDERSTANDING",
+        "answer": "60~70 사이가 한계점(무릎)이므로 운영 목표는 그보다 충분히 낮게, 예를 들어 40~45 RPS 정도로 잡고 그 이상은 인스턴스를 늘려 대응합니다. 사용률이 한계에 가까워지면 지연이 급격히 늘고 작은 흔들림에도 대기열이 폭발하기 때문입니다. 그리고 70에서 무엇이 포화됐는지(DB 풀, CPU, 이벤트 루프)를 지표로 확인해 두어야 확장 방법을 고를 수 있습니다.",
+        "notes": []
+      },
+      {
+        "title": "파이널 · 주문 서비스 운영 리허설",
+        "lead": "기능 하나를 추가하고, 테스트·부하 테스트·장애 실험으로 ‘운영해도 된다’는 근거를 만듭니다.",
+        "kind": "ASSIGNMENT · 4~6시간 권장",
+        "bullets": [
+          "주문 취소 기능: 트랜잭션 · 동시성 · 이벤트",
+          "SLO를 k6 thresholds로 옮긴 부하 테스트",
+          "병목 하나를 찾아 고치고 전·후 비교",
+          "장애 실험 2종과 RUNBOOK"
+        ],
+        "callout": "4~6시간 권장 · 상세 요구사항·시간 배분·제출물·평가 기준은 아래 과제 안내에서 확인하세요.",
+        "notes": [
+          "13주 동안 배운 네트워크·DB·동시성·캐시·관측성·성능 측정을 하나의 기능으로 연결합니다. ‘잘 된다’가 아니라 ‘이 조건에서 이만큼 된다’를 증명하는 것이 목표입니다."
+        ],
+        "assignment": {
+          "chapter": "13",
+          "id": "final",
+          "title": "파이널 · 주문 서비스 운영 리허설",
+          "duration": "4~6시간 권장",
+          "lead": "기능 하나를 추가하고, 테스트·부하 테스트·장애 실험으로 ‘운영해도 된다’는 근거를 만듭니다.",
+          "prerequisites": [
+            "1~13주차 완료. labs/app을 final 폴더로 복사해 진행합니다. 중간 과제 2의 코드를 이어서 써도 됩니다.",
+            "k6(설치 또는 Docker)와 Docker가 동작해야 합니다. K8s 배포는 선택입니다."
+          ],
+          "requirements": [
+            "주문 취소 기능을 추가하세요. POST /orders/:id/cancel(본인 주문만, 이미 취소면 409). 상태 변경과 재고 복구를 한 트랜잭션에서 하고, 같은 취소 요청이 동시에 두 번 와도 재고가 한 번만 복구되어야 합니다. 취소 이벤트를 큐에 넣고 워커가 처리합니다.",
+            "통합 테스트를 3개 이상 추가하세요: 남의 주문 취소 불가, 중복 취소 409, 동시 취소 시 재고 한 번만 복구.",
+            "SLO를 직접 정하고(예: 조회 p95 < 200ms, 주문·취소 p95 < 500ms, 오류율 < 1%) k6 thresholds로 옮긴 부하 테스트를 작성하세요. 조회·주문·취소가 섞인 시나리오를 목표 RPS로 실행합니다.",
+            "병목 하나를 찾아 고치고 전·후를 비교하세요. 예: 캐시 끄기/켜기, 인덱스, 커넥션 풀 크기, N+1, 이벤트 루프 차단. 같은 k6 조건에서 p95·처리량·오류율과 서버 지표(db_pool_waiting 등)를 함께 기록합니다.",
+            "장애 실험 2가지 이상: Redis 중지, 워커 FAIL_RATE, 서버 재시작(우아한 종료), DB 연결 수 제한 등. 각 실험마다 예상 → 실제 관찰 → 개선 아이디어를 기록합니다.",
+            "선택(가산점 없음): k8s/ 매니페스트로 로컬 클러스터에 배포하고 롤링 업데이트 중 k6 오류율을 측정합니다."
+          ],
+          "schedule": [
+            [
+              "0~60분",
+              "취소 기능 설계·구현 (트랜잭션, 멱등성, 이벤트)"
+            ],
+            [
+              "60~110분",
+              "통합 테스트 작성"
+            ],
+            [
+              "110~170분",
+              "SLO 정의와 k6 시나리오, 기준선 측정"
+            ],
+            [
+              "170~240분",
+              "병목 찾기와 개선, 전·후 비교"
+            ],
+            [
+              "240~300분",
+              "장애 실험 2종"
+            ],
+            [
+              "300~360분",
+              "RUNBOOK·REPORT 정리"
+            ]
+          ],
+          "deliverables": [
+            "final/ 폴더: 변경한 src, migrations, test, k6 파일 (node_modules 제외)",
+            "REPORT.md: 취소 API 명세, 테스트 결과, SLO 정의 이유, k6 결과표(기준선·개선 후), 병목 분석, 장애 실험 기록",
+            "RUNBOOK.md: ‘주문 API p95가 SLO를 넘었다’ 알림을 받았을 때 확인할 순서 (지표 → 로그 → 원인 후보 → 조치)"
+          ],
+          "criteria": [
+            [
+              "기능 정확성",
+              "25점",
+              "본인 확인, 상태 전이, 동시 취소에서도 재고가 정확하고 이벤트가 발행됨"
+            ],
+            [
+              "테스트",
+              "15점",
+              "실제 DB 통합 테스트 3개 이상, 동시성 테스트가 버그를 실제로 잡을 수 있음"
+            ],
+            [
+              "성능 측정",
+              "25점",
+              "SLO와 thresholds가 연결되고, 같은 조건의 전·후 비교와 백분위수 해석이 있음"
+            ],
+            [
+              "장애 대응",
+              "20점",
+              "실험 2종 이상, 예상과 실제의 차이를 설명하고 개선 아이디어가 구체적임"
+            ],
+            [
+              "문서화",
+              "15점",
+              "RUNBOOK이 다른 사람이 따라 할 수 있을 만큼 구체적임"
+            ]
+          ],
+          "hints": [
+            "동시 취소 두 번이 재고를 두 번 복구하지 않으려면, 상태 확인과 변경을 한 문장으로: UPDATE orders SET status = 'cancelled' WHERE id = $1 AND user_id = $2 AND status = 'placed' RETURNING product_id, quantity. 행이 나오지 않으면 이미 취소됐거나 남의 주문입니다.",
+            "orders 테이블에는 status 컬럼이 없습니다. 새 마이그레이션 파일(004_order_status.sql)로 추가하고 기존 행의 기본값을 정하세요. 001을 고치지 않습니다.",
+            "부하 테스트의 ‘전·후 비교’는 조건이 같아야 의미가 있습니다. 같은 RATE, 같은 시간, 같은 데이터 양으로 두 번씩 실행해 흔들림도 함께 기록하세요.",
+            "목표 RPS를 정하기 어렵다면 13주차처럼 RATE를 단계적으로 올려 오류율이나 p95가 급격히 나빠지는 지점(무릎)을 먼저 찾고, 그 70% 정도를 운영 목표로 잡아 보세요.",
+            "장애 실험에서 ‘아무 일도 없었다’도 좋은 결과입니다. 왜 영향이 없었는지(예: 캐시 오류를 .catch로 우회)를 코드로 설명하면 됩니다."
+          ],
+          "check": "완료 기준: 깨끗한 DB에서 migrate → 서버·워커 실행 → npm test → k6 순서로 REPORT의 결과를 재현할 수 있어야 합니다. 과제 후 docker compose down -v와 k6 프로세스 종료로 정리합니다."
+        }
+      }
+    ],
+    "track": "basic"
+  },
+  {
+    "id": "S01",
+    "short": "프로파일링 · 이벤트 루프",
+    "title": "느린 원인을 추측하지 않고 찾기",
+    "description": "이벤트 루프 지연, libuv 스레드 풀, CPU 프로파일, 힙 스냅샷과 메모리 누수, worker_threads를 다룹니다.",
+    "type": "심화 · 실습",
+    "part": "심화",
+    "sources": [
+      [
+        "Node.js · Don't block the event loop",
+        "https://nodejs.org/en/learn/asynchronous-work/dont-block-the-event-loop"
+      ],
+      [
+        "Node.js · Profiling",
+        "https://nodejs.org/en/learn/getting-started/profiling"
+      ],
+      [
+        "Node.js · perf_hooks monitorEventLoopDelay",
+        "https://nodejs.org/api/perf_hooks.html#perf_hooksmonitoreventloopdelayoptions"
+      ],
+      [
+        "Node.js · Worker threads",
+        "https://nodejs.org/api/worker_threads.html"
+      ],
+      [
+        "Chrome DevTools · Memory",
+        "https://developer.chrome.com/docs/devtools/memory-problems"
+      ]
+    ],
+    "slides": [
+      {
+        "title": "Node 서버가 느려지는 네 가지 이유",
+        "lead": "13주차에서 ‘느리다’를 숫자로 봤다면, 이제 그 원인이 어디에 있는지 좁혀 갑니다.",
+        "table": {
+          "headers": [
+            "증상",
+            "의심할 곳",
+            "확인 도구"
+          ],
+          "rows": [
+            [
+              "모든 요청이 함께 느려짐",
+              "이벤트 루프 차단 (동기 CPU 작업)",
+              "이벤트 루프 지연, CPU 프로파일"
+            ],
+            [
+              "특정 API만 느림, CPU는 한가함",
+              "DB·외부 호출 대기, 커넥션 풀",
+              "로그 구간 시간, db_pool_waiting, EXPLAIN"
+            ],
+            [
+              "로그인·파일·DNS가 몰리면 느림",
+              "libuv 스레드 풀 (기본 4개)",
+              "UV_THREADPOOL_SIZE 비교"
+            ],
+            [
+              "시간이 지날수록 느려지고 결국 재시작",
+              "메모리 누수 → GC 증가 → OOM",
+              "힙 사용량 추세, 힙 스냅샷"
+            ]
+          ]
+        },
+        "notes": [
+          "FE에서 Performance 탭의 Long Task를 찾던 것과 같은 도구(Chrome DevTools)를 서버에도 씁니다. node --inspect로 띄우면 chrome://inspect에서 서버 프로세스에 붙을 수 있습니다."
+        ]
+      },
+      {
+        "title": "이벤트 루프 지연을 지표로 남기기",
+        "lead": "루프가 막힌 정도는 ‘예약한 타이머가 얼마나 늦게 실행됐나’로 잴 수 있습니다.",
+        "code": "import { monitorEventLoopDelay } from 'node:perf_hooks';\nconst h = monitorEventLoopDelay({ resolution: 20 });\nh.enable();\nsetInterval(() => {\n  // 나노초 단위 → ms\n  log('info', 'event_loop_delay', { p99ms: h.percentile(99) / 1e6, maxms: h.max / 1e6 });\n  h.reset();\n}, 10_000).unref();",
+        "notes": [
+          "이 값을 /metrics에 게이지로 내보내면 ‘루프가 막히고 있다’를 그래프로 볼 수 있습니다. 평소 수 ms인 p99가 100ms 이상으로 튀면 동기 작업을 의심합니다.",
+          "실습 앱에는 이 코드가 없습니다. server.ts에 추가하고 13주차 MODE=block 테스트를 다시 돌려 값이 어떻게 바뀌는지 확인해 보세요."
+        ]
+      },
+      {
+        "title": "실습: CPU 프로파일로 범인 찾기",
+        "lead": "부하를 주는 동안 CPU 프로파일을 기록하고, Chrome DevTools에서 열어 가장 오래 걸린 함수를 찾습니다.",
+        "kind": "LAB",
+        "code": "# 프로파일을 켜고 서버 실행 (종료할 때 .cpuprofile 파일 생성)\nDEBUG_ROUTES=true node --experimental-strip-types --no-warnings --cpu-prof --cpu-prof-dir=prof src/server.ts\n\n# 다른 터미널에서 부하\nMODE=block k6 run k6/bottleneck.js\n\n# 서버를 Ctrl+C로 종료 → prof/*.cpuprofile\n# Chrome DevTools > Performance 탭에 파일을 끌어다 놓기",
+        "file": "app/k6/bottleneck.js",
+        "notes": [
+          "Bottom-Up 보기에서 Self Time이 큰 함수를 찾습니다. /debug/block 핸들러의 while 루프가 대부분을 차지하는 것이 보입니다.",
+          "실행 중인 서버에 붙고 싶다면 node --inspect로 띄운 뒤 chrome://inspect → inspect → Profiler에서 기록 시작·중지를 누릅니다. 운영 서버에서 --inspect 포트를 외부에 열지 않습니다.",
+          "불꽃 그래프(flame graph)를 원하면 clinic.js나 0x 같은 도구도 있습니다. 원리는 같습니다: 일정 간격으로 콜 스택을 찍어 어디에 시간이 많이 쓰이는지 셉니다."
+        ],
+        "expected": "프로파일의 대부분이 /debug/block 핸들러 안의 루프. wait 모드로 같은 실험을 하면 대부분 idle입니다.",
+        "trouble": "파일이 생기지 않으면 Ctrl+C로 정상 종료했는지 확인합니다(강제 종료 kill -9면 기록되지 않음)."
+      },
+      {
+        "title": "실습: 로그인은 왜 몰리면 느릴까 (스레드 풀)",
+        "lead": "scrypt는 JS 스레드가 아니라 libuv 스레드 풀에서 실행됩니다. 풀 크기는 기본 4입니다.",
+        "kind": "LAB",
+        "code": "npm start\nk6 run k6/login.js                         # 초당 40건 로그인\n\n# 스레드 풀을 늘려서 다시\nUV_THREADPOOL_SIZE=8 npm start\nk6 run k6/login.js",
+        "file": "app/k6/login.js",
+        "notes": [
+          "로그인 p95를 두 설정에서 비교합니다. CPU 코어가 4개보다 많다면 풀을 늘렸을 때 좋아질 수 있고, 코어가 적다면 거의 차이가 없거나 오히려 나빠질 수 있습니다. 스레드를 늘린다고 CPU가 늘어나지는 않습니다.",
+          "같은 풀을 파일 시스템(fs), dns.lookup, 일부 zlib·crypto가 함께 씁니다. 로그인 폭주가 ‘파일 읽기’나 ‘DNS 조회’까지 느리게 만들 수 있는 이유입니다.",
+          "이 실험의 교훈은 ‘값을 바꿔서 빨라졌다’가 아니라 ‘병목이 어느 자원인지 확인하고 바꿨다’입니다. 13주차 보고서 형식으로 남겨 보세요."
+        ],
+        "expected": "기본 설정에서 로그인 p95가 threshold(300ms)를 넘을 수 있고, 코어 수에 따라 UV_THREADPOOL_SIZE=8에서 달라집니다."
+      },
+      {
+        "title": "CPU 작업은 루프 밖으로: worker_threads",
+        "lead": "피할 수 없는 무거운 계산은 별도 스레드에서 실행하고, 메인 루프는 요청 처리만 합니다.",
+        "code": "// heavy.ts (워커 스레드에서 실행)\nimport { parentPort } from 'node:worker_threads';\nparentPort!.on('message', (n: number) => parentPort!.postMessage(fib(n)));\n\n// 요청 핸들러 (메인 스레드)\nconst worker = new Worker(new URL('./heavy.ts', import.meta.url));\nconst result = await new Promise(r => { worker.once('message', r); worker.postMessage(40); });",
+        "notes": [
+          "실무에서는 요청마다 워커를 만들지 않고 워커 풀(piscina 등)을 씁니다. 워커 생성 비용이 크기 때문입니다.",
+          "이미지 변환, PDF 생성, 대용량 CSV 처리처럼 수 초가 걸리는 일은 스레드보다 11주차의 큐 + 별도 워커 프로세스가 더 맞습니다. 응답을 기다리게 할 필요가 없기 때문입니다.",
+          "작은 계산을 여러 번 하는 경우는 오히려 메시지 전달 비용이 더 클 수 있습니다. 측정하고 결정합니다."
+        ]
+      },
+      {
+        "title": "메모리 누수: 서버에서는 쌓입니다",
+        "lead": "브라우저 탭은 닫으면 끝나지만 서버는 몇 주 동안 같은 프로세스가 살아 있습니다.",
+        "table": {
+          "headers": [
+            "흔한 원인",
+            "예"
+          ],
+          "rows": [
+            [
+              "끝없이 커지는 모듈 수준 Map",
+              "요청별 결과를 캐시하면서 삭제·크기 제한 없음"
+            ],
+            [
+              "해제하지 않은 리스너·타이머",
+              "요청마다 emitter.on(...) 추가, setInterval 정리 안 함"
+            ],
+            [
+              "클로저가 큰 객체를 붙잡음",
+              "로그용 콜백이 요청 본문 전체를 참조"
+            ],
+            [
+              "반납하지 않은 자원",
+              "DB 연결 release 누락 (8주차)"
+            ]
+          ]
+        },
+        "code": "# 힙 사용량 추세 보기\nnode --experimental-strip-types --inspect src/server.ts\n# chrome://inspect → Memory 탭 → Heap snapshot 두 번 (부하 전·후)\n# Comparison 보기에서 '# Delta'가 계속 늘어나는 객체 찾기",
+        "notes": [
+          "K8s에서 메모리 limit을 넘으면 컨테이너가 OOMKilled로 재시작됩니다(K8s 과정 심화 A07). 재시작이 주기적으로 반복된다면 누수를 의심하고, 재시작 직전 힙 사용량 추세를 봅니다.",
+          "캐시로 Map을 쓴다면 최대 크기와 만료(LRU)를 꼭 둡니다. 11주차처럼 Redis에 두면 프로세스 메모리와 분리됩니다.",
+          "13주차의 소크 테스트(평소 부하로 몇 시간)가 누수를 찾는 데 가장 효과적입니다."
+        ]
+      },
+      {
+        "title": "CPU 사용률은 30%인데 모든 API의 p99가 갑자기 1초가 됐습니다. 이벤트 루프 지연도 1초 가까이 튀었습니다. 어떤 원인을 먼저 의심할까요?",
+        "lead": "먼저 자신의 말로 답하고, 해설을 열어 비교해 보세요.",
+        "kind": "CHECK YOUR UNDERSTANDING",
+        "answer": "평균 CPU는 낮아도 특정 순간 하나의 동기 작업이 이벤트 루프를 약 1초 막은 경우를 먼저 의심합니다. 큰 JSON 직렬화, 동기 crypto·fs, 비싼 정규식, 큰 배열 정렬이 대표적입니다. Node의 JS는 한 스레드라 코어 하나만 꽉 차도 여러 코어 기준 전체 CPU 사용률은 낮게 보일 수 있습니다. 그 시각의 느린 requestId·라우트를 로그에서 찾고, CPU 프로파일로 해당 함수를 확인합니다.",
+        "notes": []
+      }
+    ],
+    "track": "advanced"
+  },
+  {
+    "id": "S02",
+    "short": "Next.js를 서버로 보기",
+    "title": "프론트엔드 프레임워크 안의 백엔드",
+    "description": "서버 컴포넌트, Route Handler, Server Action, BFF 패턴, 런타임 선택과 비밀값 경계를 서버 개발자의 눈으로 봅니다.",
+    "type": "심화 · 실습",
+    "part": "심화",
+    "sources": [
+      [
+        "Next.js · Route Handlers",
+        "https://nextjs.org/docs/app/getting-started/route-handlers"
+      ],
+      [
+        "Next.js · Server Actions와 데이터 변경",
+        "https://nextjs.org/docs/app/getting-started/updating-data"
+      ],
+      [
+        "Next.js · Data Security",
+        "https://nextjs.org/docs/app/guides/data-security"
+      ],
+      [
+        "Next.js · Environment Variables",
+        "https://nextjs.org/docs/app/guides/environment-variables"
+      ],
+      [
+        "Sam Newman · Backends For Frontends",
+        "https://samnewman.io/patterns/architectural/bff/"
+      ]
+    ],
+    "slides": [
+      {
+        "title": "Next.js 앱은 이미 서버입니다",
+        "lead": "next start로 실행되는 것은 Node.js 서버 프로세스입니다. 1~13주차의 내용이 전부 적용됩니다.",
+        "table": {
+          "headers": [
+            "Next.js 기능",
+            "서버 관점에서 보면",
+            "관련 주차"
+          ],
+          "rows": [
+            [
+              "서버 컴포넌트",
+              "요청마다 서버에서 실행되는 코드 (DB·API 호출)",
+              "5주차"
+            ],
+            [
+              "Route Handler (app/api/**/route.ts)",
+              "HTTP 엔드포인트",
+              "6주차"
+            ],
+            [
+              "Server Action ('use server')",
+              "자동으로 만들어지는 POST 엔드포인트",
+              "6·9주차"
+            ],
+            [
+              "Middleware / Proxy",
+              "모든 요청 앞에서 실행되는 코드",
+              "4·9주차"
+            ],
+            [
+              "fetch 캐시, 데이터 캐시",
+              "서버 쪽 캐시와 무효화",
+              "11주차, S03"
+            ]
+          ]
+        },
+        "notes": [
+          "그래서 Next.js 서버도 바인딩 주소, 타임아웃, 커넥션 수, 우아한 종료, 이벤트 루프 차단, 메모리 누수를 똑같이 신경 써야 합니다.",
+          "실습 폴더 labs/nextjs는 Next.js 16으로 만든 작은 앱입니다. 5주차의 주문 API(labs/app)를 내부 API로 두고, Next.js가 그 앞에서 화면과 BFF를 맡습니다."
+        ]
+      },
+      {
+        "title": "실습: 주문 API 앞에 Next.js 띄우기",
+        "lead": "labs/app 서버(3000)를 띄운 상태에서 Next.js 개발 서버를 3001에 실행합니다.",
+        "kind": "LAB",
+        "code": "# labs/app: npm start (3000) 상태에서\ncd labs/nextjs\nnpm install\nORDERS_API_URL=http://localhost:3000 npm run dev     # http://localhost:3001\n\n# 브라우저에서 http://localhost:3001 열기 → DevTools Network 탭 확인\ncurl -s localhost:3001/api/health",
+        "file": "nextjs/app/page.tsx",
+        "notes": [
+          "첫 화면의 상품 목록은 서버 컴포넌트가 Next 서버에서 주문 API를 호출해 HTML로 만들어 보냅니다. 브라우저 Network 탭에 /products 요청이 보이지 않는 것을 확인하세요. 서버끼리 주고받은 요청입니다.",
+          "그래서 이 호출에는 CORS가 필요 없습니다(4주차). CORS는 브라우저가 다른 출처로 요청할 때만 적용됩니다.",
+          "주문 API를 멈추고 새로고침하면 ‘연결하지 못했습니다’ 메시지가 나옵니다. 서버 컴포넌트 안의 외부 호출도 실패를 처리해야 합니다."
+        ],
+        "expected": "상품 10개 목록이 보이고, Network 탭에는 문서 요청만 있습니다. /api/health는 {\"ok\":true}.",
+        "trouble": "목록 대신 오류가 나오면 ORDERS_API_URL과 labs/app 서버가 떠 있는지 확인합니다. 3001이 사용 중이면 package.json의 -p 값을 바꿉니다."
+      },
+      {
+        "title": "BFF: 화면을 위한 얇은 서버",
+        "lead": "브라우저는 같은 출처의 /api/orders만 알고, Next 서버가 내부 API로 전달합니다.",
+        "flow": [
+          "브라우저",
+          "/api/orders (Next Route Handler)",
+          "입력 검증 · 쿠키·멱등 키 전달",
+          "내부 주문 API",
+          "응답 가공 · 오류 숨김"
+        ],
+        "code": "// nextjs/app/api/orders/route.ts (요약)\nexport async function POST(req: NextRequest) {\n  const body = await req.json().catch(() => null);\n  // ... productId·quantity 검증 → 422\n  try {\n    const upstream = await ordersApi('/orders', { method: 'POST', cookie: req.headers.get('cookie') ?? undefined, ... });\n    return NextResponse.json(upstream.status >= 500 ? { error: { code: 'upstream_error' } } : await upstream.json(), { status: upstream.status });\n  } catch {\n    return NextResponse.json({ error: { code: 'upstream_timeout' } }, { status: 504 });\n  }\n}",
+        "file": "nextjs/app/api/orders/route.ts",
+        "notes": [
+          "BFF의 장점: 내부 API 주소와 인증 방식을 숨기고, 여러 API를 화면에 맞게 합치고, CORS 없이 같은 출처로 호출할 수 있습니다. 단점: 한 단계가 늘어 지연과 장애 지점이 늘고, BFF에 업무 로직이 쌓이면 또 하나의 백엔드가 됩니다.",
+          "업무 규칙(재고 차감, 권한)은 내부 API에 두고, BFF는 ‘화면에 맞게 모으고 바꾸는 일’만 하는 것이 일반적인 경계입니다.",
+          "내부 API 호출에는 반드시 타임아웃을 둡니다. lib/orders-api.ts의 AbortSignal.timeout(3000)이 없으면 내부 API가 멈췄을 때 Next 서버의 요청도 끝없이 쌓입니다(2주차)."
+        ]
+      },
+      {
+        "title": "Server Action도 공개 엔드포인트입니다",
+        "lead": "‘use server’ 함수는 폼 제출로 호출되지만, 실제로는 누구나 보낼 수 있는 POST 요청으로 노출됩니다.",
+        "code": "'use server';\nexport async function placeOrder(formData: FormData) {\n  const productId = Number(formData.get('productId'));          // 1. 입력 검증\n  if (!Number.isInteger(productId) || productId < 1) redirect('/products?result=invalid');\n  const sid = (await cookies()).get('sid')?.value;               // 2. 인증 확인\n  if (!sid) redirect('/products?result=login-required');\n  const res = await ordersApi('/orders', { method: 'POST', cookie: `sid=${sid}`,\n    headers: { 'Idempotency-Key': crypto.randomUUID() }, ... });  // 3. 멱등 키\n  redirect(`/products?result=${res.ok ? 'ok' : res.status}`);\n}",
+        "file": "nextjs/app/products/actions.ts",
+        "notes": [
+          "버튼을 관리자에게만 보여 줘도 Server Action은 호출할 수 있습니다. 함수 안에서 인증·인가·입력 검증을 매번 다시 합니다(9주차의 ‘화면이 아니라 서버에서 검사’).",
+          "Server Action 인자로 받은 값을 그대로 DB 업데이트에 넘기면 9주차의 ‘속성 수준 인가 누락’이 됩니다. 바꿀 필드를 골라서 넘깁니다.",
+          "이 예제는 Server Action이 호출될 때마다 새 멱등 키를 만듭니다. 그래서 같은 폼을 두 번 제출하면 주문도 두 번 생깁니다. 재시도에서 중복을 막으려면 키를 폼을 그릴 때 만들어 숨은 필드로 넣는 방법을 생각해 보세요."
+        ]
+      },
+      {
+        "title": "비밀값과 서버 전용 코드의 경계",
+        "lead": "서버 컴포넌트와 클라이언트 컴포넌트가 한 폴더에 섞여 있어서 경계를 실수로 넘기 쉽습니다.",
+        "table": {
+          "headers": [
+            "실수",
+            "결과",
+            "막는 방법"
+          ],
+          "rows": [
+            [
+              "NEXT_PUBLIC_API_SECRET",
+              "비밀값이 브라우저 번들에 그대로 포함",
+              "NEXT_PUBLIC_는 공개해도 되는 값에만"
+            ],
+            [
+              "클라이언트 컴포넌트가 DB 모듈 import",
+              "번들 오류 또는 서버 코드 노출",
+              "import 'server-only'"
+            ],
+            [
+              "서버 컴포넌트가 사용자 객체 전체를 props로 전달",
+              "해시·내부 필드가 HTML에 직렬화",
+              "필요한 필드만 골라 DTO로 전달"
+            ],
+            [
+              "Route Handler 오류를 그대로 반환",
+              "내부 주소·스택 노출",
+              "상태 코드만 전달, 상세는 로그로"
+            ]
+          ]
+        },
+        "code": "// nextjs/lib/orders-api.ts\nimport 'server-only';                    // 클라이언트에서 import하면 빌드 실패\nconst ORDERS_API_URL = process.env.ORDERS_API_URL ?? 'http://localhost:3000';",
+        "file": "nextjs/lib/orders-api.ts",
+        "notes": [
+          "서버 컴포넌트에서 클라이언트 컴포넌트로 넘긴 props는 직렬화되어 HTML·RSC 페이로드에 들어갑니다. 브라우저 개발자 도구로 누구나 볼 수 있습니다.",
+          "NEXT_PUBLIC_ 값은 빌드할 때 번들에 박힙니다(5주차). 같은 이미지를 여러 환경에 쓰려면 런타임에 읽는 서버 쪽 process.env를 쓰고, 필요한 공개 값만 서버 컴포넌트에서 내려줍니다."
+        ]
+      },
+      {
+        "title": "런타임 선택: Node.js와 Edge",
+        "lead": "같은 Route Handler라도 어떤 런타임에서 실행하느냐에 따라 쓸 수 있는 기능과 위치가 달라집니다.",
+        "table": {
+          "headers": [
+            "",
+            "Node.js 런타임 (기본)",
+            "Edge 런타임"
+          ],
+          "rows": [
+            [
+              "실행 위치",
+              "내 서버·컨테이너",
+              "CDN 엣지 (플랫폼에 따라)"
+            ],
+            [
+              "쓸 수 있는 API",
+              "Node.js 전체 (fs, net, pg 드라이버)",
+              "Web 표준 API 위주, 제약 있음"
+            ],
+            [
+              "DB 연결",
+              "커넥션 풀 사용 가능",
+              "TCP 직접 연결 제약, HTTP 기반 드라이버 필요"
+            ],
+            [
+              "잘 맞는 일",
+              "대부분의 API, BFF",
+              "가벼운 리다이렉트·헤더 처리"
+            ]
+          ]
+        },
+        "notes": [
+          "직접 운영하는 서버(K8s)에서 next start나 standalone으로 실행하면 기본은 Node.js 런타임입니다. ‘Edge라서 빠르다’는 사용자와 가까운 곳에서 실행될 때의 이야기이고, DB가 한 지역에 있으면 오히려 왕복이 늘 수 있습니다.",
+          "런타임별 지원 범위는 Next.js 버전마다 바뀝니다. 실제로 선택할 때는 사용하는 버전의 공식 문서를 확인합니다."
+        ]
+      },
+      {
+        "title": "Next.js 클라이언트 컴포넌트에서 바로 내부 주문 API(http://orders-api.internal)를 호출하도록 만들었습니다. 어떤 문제가 생길까요?",
+        "lead": "먼저 자신의 말로 답하고, 해설을 열어 비교해 보세요.",
+        "kind": "CHECK YOUR UNDERSTANDING",
+        "answer": "브라우저는 내부 주소에 접근할 수 없으므로 운영에서 요청이 실패합니다. 외부에 공개해서 해결하면 내부 API가 인터넷에 노출되고 CORS 설정도 필요해집니다. 서버 컴포넌트·Route Handler(BFF)·Server Action처럼 Next 서버에서 호출하도록 바꾸고, 내부 주소는 NEXT_PUBLIC_ 없는 서버 환경 변수로 둡니다.",
+        "notes": []
+      }
+    ],
+    "track": "advanced"
+  },
+  {
+    "id": "S03",
+    "short": "Next.js 캐시와 배포",
+    "title": "여러 Pod에서 Next.js 운영하기",
+    "description": "Next.js의 캐시 계층과 무효화, 여러 인스턴스에서의 캐시 일관성, standalone 컨테이너와 K8s 배포 체크리스트를 다룹니다.",
+    "type": "심화 · 실습",
+    "part": "심화",
+    "sources": [
+      [
+        "Next.js · Caching",
+        "https://nextjs.org/docs/app/guides/caching"
+      ],
+      [
+        "Next.js · Self-Hosting",
+        "https://nextjs.org/docs/app/guides/self-hosting"
+      ],
+      [
+        "Next.js · output: standalone",
+        "https://nextjs.org/docs/app/api-reference/config/next-config-js/output"
+      ],
+      [
+        "Next.js · Version skew",
+        "https://nextjs.org/docs/app/guides/self-hosting#version-skew"
+      ]
+    ],
+    "slides": [
+      {
+        "title": "Next.js의 캐시 계층",
+        "lead": "브라우저부터 서버까지 여러 겹이 있고, 각자 무효화 방법이 다릅니다.",
+        "table": {
+          "headers": [
+            "계층",
+            "어디에",
+            "무엇을",
+            "무효화"
+          ],
+          "rows": [
+            [
+              "클라이언트 라우터 캐시",
+              "브라우저 메모리",
+              "방문한 경로의 RSC 결과",
+              "router.refresh(), 시간 경과"
+            ],
+            [
+              "전체 경로 캐시 (정적 렌더링)",
+              "서버 디스크·메모리",
+              "빌드·재검증 시 만든 HTML·RSC",
+              "revalidatePath, 재배포"
+            ],
+            [
+              "데이터 캐시",
+              "서버 (기본은 파일 시스템)",
+              "fetch·캐시 함수 결과",
+              "revalidateTag, revalidate 시간"
+            ],
+            [
+              "요청 메모이제이션",
+              "요청 하나 동안",
+              "같은 fetch 중복 제거",
+              "요청이 끝나면 사라짐"
+            ],
+            [
+              "CDN / 리버스 프록시",
+              "앞단",
+              "Cache-Control에 따른 응답",
+              "purge, max-age"
+            ]
+          ]
+        },
+        "notes": [
+          "기본값은 버전마다 크게 바뀌었습니다. 14에서는 fetch가 기본으로 캐시되었고, 15부터는 기본으로 캐시되지 않으며, 16에서는 ‘use cache’ 지시어와 Cache Components 방식이 도입되었습니다. 팀이 쓰는 버전의 문서를 기준으로 판단하세요.",
+          "실습 앱의 첫 화면은 dynamic = 'force-dynamic'과 cache: 'no-store'로 캐시하지 않습니다. 재고처럼 자주 바뀌는 값이기 때문입니다."
+        ]
+      },
+      {
+        "title": "Pod가 여러 개면 캐시도 여러 개",
+        "lead": "Next.js 데이터 캐시의 기본 저장소는 각 인스턴스의 파일 시스템입니다. Pod마다 따로입니다.",
+        "flow": [
+          "관리자: 가격 수정",
+          "Pod A에서 revalidateTag",
+          "Pod A 캐시만 비워짐",
+          "Pod B는 옛 가격 유지",
+          "새로고침마다 가격이 바뀌어 보임"
+        ],
+        "notes": [
+          "11주차의 ‘앱 메모리 캐시’ 문제와 같습니다. 해결책도 같습니다: 공유 저장소(Redis 등)를 쓰는 cacheHandler를 설정하거나, 캐시 대상을 줄이고 짧은 TTL을 쓰거나, 무효화를 모든 인스턴스에 전파합니다.",
+          "Vercel 같은 플랫폼은 이 공유 캐시를 플랫폼이 제공합니다. 직접 K8s에 올릴 때 가장 많이 놓치는 부분입니다.",
+          "빌드마다 생성되는 정적 결과와 서버 액션 ID도 인스턴스 간에 같아야 합니다. 그래서 모든 Pod가 같은 빌드 결과(같은 이미지)를 써야 합니다."
+        ]
+      },
+      {
+        "title": "배포 중 버전이 섞이는 문제",
+        "lead": "롤링 업데이트 중에는 구버전 HTML을 받은 브라우저가 신버전 서버에 요청할 수 있습니다.",
+        "table": {
+          "headers": [
+            "증상",
+            "원인",
+            "대응"
+          ],
+          "rows": [
+            [
+              "JS 청크 404",
+              "구 HTML이 참조하는 파일이 신버전 Pod에 없음",
+              "정적 파일을 CDN·버킷에 버전별로 보관"
+            ],
+            [
+              "Server Action 실패",
+              "액션 ID가 빌드마다 다름",
+              "배포 중 오류를 처리하고 새로고침 유도, 서버 액션 암호화 키 고정"
+            ],
+            [
+              "RSC 요청 오류",
+              "구버전 라우터가 신버전 서버에 이동 요청",
+              "deploymentId 설정으로 감지 후 전체 새로고침"
+            ]
+          ]
+        },
+        "notes": [
+          "K8s 과정 9주차의 FE 버전 스큐와 같은 문제입니다. Next.js는 deploymentId 설정과 NEXT_SERVER_ACTIONS_ENCRYPTION_KEY 같은 옵션으로 일부를 완화합니다. 정확한 설정 이름은 사용하는 버전의 Self-Hosting 문서를 확인합니다.",
+          "6주차의 ‘추가 → 전환 → 삭제’ API 변경 순서도 BFF와 내부 API 사이에 똑같이 적용됩니다."
+        ]
+      },
+      {
+        "title": "standalone: 필요한 파일만 담은 이미지",
+        "lead": "output: 'standalone'은 실행에 필요한 node_modules 일부와 server.js만 .next/standalone에 모읍니다.",
+        "code": "# nextjs/Dockerfile (요약)\nFROM node:22-alpine AS deps\nRUN npm ci\nFROM node:22-alpine AS build\nRUN npm run build                                   # next.config.ts: output: 'standalone'\nFROM node:22-alpine AS run\nENV NODE_ENV=production HOSTNAME=0.0.0.0 PORT=3001  # 1주차: 0.0.0.0 바인딩\nCOPY --from=build /app/.next/standalone ./\nCOPY --from=build /app/.next/static ./.next/static  # 정적 파일은 따로 복사해야 함\nUSER node\nCMD [\"node\", \"server.js\"]",
+        "file": "nextjs/Dockerfile",
+        "notes": [
+          "제작 환경에서 이 Dockerfile로 만든 이미지는 약 229MB였습니다. node_modules 전체를 담는 방식보다 훨씬 작고, 개발 의존성이 들어가지 않습니다.",
+          "public/ 폴더가 있다면 그것도 따로 복사합니다. .next/static이나 public을 빠뜨리면 페이지는 뜨는데 CSS·이미지가 404가 됩니다.",
+          "HOSTNAME=0.0.0.0을 빠뜨리면 컨테이너 안의 127.0.0.1에만 바인딩되어 Service로 접속할 수 없습니다. 1주차에서 본 바로 그 문제입니다."
+        ]
+      },
+      {
+        "title": "실습: Next.js 이미지 빌드와 실행",
+        "lead": "이미지를 만들고 컨테이너로 실행해, 컨테이너 안에서 내 컴퓨터의 주문 API를 호출합니다.",
+        "kind": "LAB",
+        "code": "cd labs/nextjs\ndocker build -t ns-next:v1 .\ndocker image ls ns-next:v1\n\ndocker run --rm -p 3001:3001 \\\n  -e ORDERS_API_URL=http://host.docker.internal:3000 ns-next:v1\n\ncurl -s localhost:3001/api/health\n# 브라우저에서 http://localhost:3001",
+        "file": "nextjs/next.config.ts",
+        "notes": [
+          "ORDERS_API_URL을 localhost:3000으로 두면 컨테이너 자신의 3000을 찾으므로 실패합니다. 같은 원리로 K8s에서는 http://api.orders.svc.cluster.local처럼 Service 이름을 씁니다(3주차 DNS).",
+          "이미지 하나를 여러 환경에서 쓰려면 이 값처럼 런타임 환경 변수로 받아야 합니다. NEXT_PUBLIC_ 값은 빌드할 때 고정되므로 환경마다 이미지를 다시 빌드해야 합니다."
+        ],
+        "expected": "/api/health → {\"ok\":true}, 브라우저에서 상품 목록.",
+        "trouble": "빌드가 메모리 부족으로 실패하면 Docker Desktop 메모리를 4GB 이상으로 늘립니다. Linux에서 host.docker.internal이 안 되면 --add-host=host.docker.internal:host-gateway를 추가합니다."
+      },
+      {
+        "title": "Next.js를 K8s에 올릴 때 체크리스트",
+        "lead": "PART 1~3과 K8s 과정의 내용을 Next.js에 대입해 봅니다.",
+        "table": {
+          "headers": [
+            "항목",
+            "확인할 것"
+          ],
+          "rows": [
+            [
+              "바인딩",
+              "HOSTNAME=0.0.0.0, containerPort와 PORT 일치"
+            ],
+            [
+              "Probe",
+              "liveness는 /api/health처럼 가벼운 경로, readiness는 필요하면 내부 API 확인"
+            ],
+            [
+              "종료",
+              "SIGTERM 처리와 terminationGracePeriodSeconds, preStop 지연"
+            ],
+            [
+              "캐시",
+              "여러 Pod에서 데이터 캐시 공유 또는 비활성, 무효화 전파"
+            ],
+            [
+              "정적 파일",
+              ".next/static·public 포함, 가능하면 CDN에서 제공"
+            ],
+            [
+              "버전 스큐",
+              "deploymentId, 서버 액션 암호화 키를 모든 Pod에 동일하게"
+            ],
+            [
+              "자원",
+              "memory limit 여유 (SSR은 메모리를 많이 씀), 이미지 최적화는 CPU 사용"
+            ],
+            [
+              "관측",
+              "요청 로그·응답 시간, 내부 API 호출 타임아웃·오류율"
+            ]
+          ]
+        },
+        "file": "nextjs/app/api/health/route.ts",
+        "notes": [
+          "Next.js의 next/image 최적화는 요청 시점에 이미지를 변환하므로 CPU를 많이 씁니다. 트래픽이 많다면 이미지 CDN을 쓰거나 별도로 분리하는 것을 고려합니다.",
+          "Next.js 서버가 주문 API를 호출하는 구간도 2주차의 keep-alive·타임아웃 규칙이 적용됩니다. 내부 API 앞에 프록시가 있다면 idle timeout을 서로 맞춥니다."
+        ]
+      },
+      {
+        "title": "Next.js 앱을 Pod 3개로 배포했더니, 관리자가 상품 가격을 바꾼 뒤 새로고침할 때마다 옛 가격과 새 가격이 번갈아 보입니다. 원인과 해결책은?",
+        "lead": "먼저 자신의 말로 답하고, 해설을 열어 비교해 보세요.",
+        "kind": "CHECK YOUR UNDERSTANDING",
+        "answer": "데이터 캐시나 전체 경로 캐시가 각 Pod의 로컬 파일 시스템에 따로 저장되어, revalidate가 요청을 받은 Pod 하나에만 적용됐기 때문입니다. 공유 저장소를 쓰는 cacheHandler를 설정하거나, 해당 데이터는 캐시하지 않거나 짧은 TTL을 쓰거나, 무효화를 모든 Pod에 전파하는 구성이 필요합니다.",
+        "notes": []
+      }
+    ],
+    "track": "advanced"
+  },
+  {
+    "id": "S04",
+    "short": "시스템 설계 기초",
+    "title": "서버 한 대에서 여러 대로",
+    "description": "확장 방법, 상태 없는 서버, 읽기 복제와 샤딩, 장애 격리(타임아웃·재시도·서킷 브레이커), 아웃박스, 설계 면접식 사고 순서를 다룹니다.",
+    "type": "심화 · 개념",
+    "part": "심화",
+    "sources": [
+      [
+        "AWS Builders' Library",
+        "https://aws.amazon.com/builders-library/"
+      ],
+      [
+        "Martin Fowler · Circuit Breaker",
+        "https://martinfowler.com/bliki/CircuitBreaker.html"
+      ],
+      [
+        "microservices.io · Transactional outbox",
+        "https://microservices.io/patterns/data/transactional-outbox.html"
+      ],
+      [
+        "Google SRE Book · Handling Overload",
+        "https://sre.google/sre-book/handling-overload/"
+      ]
+    ],
+    "slides": [
+      {
+        "title": "확장의 두 방향",
+        "lead": "더 큰 서버(수직 확장)와 더 많은 서버(수평 확장). 수평 확장은 ‘서버가 상태를 갖지 않을 때’ 쉽습니다.",
+        "table": {
+          "headers": [
+            "",
+            "수직 확장 (scale up)",
+            "수평 확장 (scale out)"
+          ],
+          "rows": [
+            [
+              "방법",
+              "CPU·메모리 증설",
+              "인스턴스(Pod) 추가"
+            ],
+            [
+              "장점",
+              "코드 변경 없음, 단순",
+              "한계가 거의 없고 장애에 강함"
+            ],
+            [
+              "한계",
+              "장비 한계, 한 대가 죽으면 전부 멈춤",
+              "상태 공유, 연결 수, 데이터 일관성"
+            ],
+            [
+              "잘 맞는 곳",
+              "DB (초기)",
+              "API 서버, Next.js, 워커"
+            ]
+          ]
+        },
+        "notes": [
+          "실습 앱은 세션을 DB에, 캐시를 Redis에, 작업을 큐에 두어 API 프로세스 자체는 상태가 없습니다. 그래서 replicas를 늘리기만 하면 됩니다.",
+          "확장할 때 함께 늘어나는 것: DB 연결 수(8주차), 캐시 인스턴스 수(11주차), 로그 양. ‘Pod를 늘렸더니 DB가 죽었다’는 흔한 장애입니다."
+        ]
+      },
+      {
+        "title": "DB는 마지막까지 한 대인 경우가 많습니다",
+        "lead": "API는 쉽게 늘리지만, 데이터는 나누는 순간 일관성 문제가 생깁니다. 순서대로 시도합니다.",
+        "flow": [
+          "쿼리·인덱스 개선 (8주차)",
+          "캐시 (11주차)",
+          "읽기 복제본",
+          "기능별 DB 분리",
+          "샤딩 (데이터 분할)"
+        ],
+        "table": {
+          "headers": [
+            "방법",
+            "효과",
+            "새로 생기는 문제"
+          ],
+          "rows": [
+            [
+              "읽기 복제본",
+              "조회를 여러 대로 분산",
+              "복제 지연: 방금 쓴 값이 복제본에 아직 없음"
+            ],
+            [
+              "기능별 분리",
+              "주문 DB, 회원 DB를 나눔",
+              "서로 JOIN·트랜잭션 불가"
+            ],
+            [
+              "샤딩",
+              "user_id 범위·해시로 나눔",
+              "샤드 간 쿼리, 재분배, 운영 복잡도"
+            ]
+          ]
+        },
+        "notes": [
+          "복제 지연의 FE 증상: 글을 쓰고 바로 목록으로 갔는데 내 글이 없습니다. ‘방금 쓴 사용자의 조회는 잠시 원본 DB로’ 같은 규칙으로 완화합니다.",
+          "대부분의 서비스는 인덱스·캐시·읽기 복제본까지로 충분합니다. 샤딩은 정말 필요할 때 결정합니다."
+        ]
+      },
+      {
+        "title": "장애는 전파됩니다: 연쇄 장애",
+        "lead": "의존하는 서비스 하나가 느려지면, 기다리는 요청이 쌓여 호출하는 쪽까지 멈춥니다.",
+        "flow": [
+          "추천 API 느려짐 (2초)",
+          "주문 화면 BFF가 기다림",
+          "BFF 연결·메모리 고갈",
+          "추천과 상관없는 결제까지 실패"
+        ],
+        "table": {
+          "headers": [
+            "방어 장치",
+            "하는 일",
+            "주차"
+          ],
+          "rows": [
+            [
+              "타임아웃",
+              "무한정 기다리지 않음",
+              "2주차"
+            ],
+            [
+              "재시도 + 백오프 + 지터",
+              "일시 오류만 간격을 두고 다시",
+              "11주차"
+            ],
+            [
+              "서킷 브레이커",
+              "실패가 계속되면 한동안 호출 자체를 멈추고 바로 실패",
+              "새로 배움"
+            ],
+            [
+              "벌크헤드 (격리)",
+              "의존성마다 연결·스레드 풀을 따로",
+              "새로 배움"
+            ],
+            [
+              "대체 응답 (fallback)",
+              "추천 대신 기본 목록, 캐시된 값",
+              "11주차"
+            ]
+          ]
+        },
+        "notes": [
+          "재시도는 장애를 키울 수 있습니다. 3단계 호출에서 각자 3번씩 재시도하면 마지막 서비스에는 27배의 요청이 몰립니다. 재시도는 한 계층에서만, 횟수 제한과 함께 합니다.",
+          "9주차의 rate limit과 429, 13주차의 ‘한계의 70%’도 같은 목적입니다. 넘치는 요청을 빨리 거절하는 것이 모두가 느려지는 것보다 낫습니다(load shedding)."
+        ]
+      },
+      {
+        "title": "DB와 큐에 함께 쓰기: 아웃박스 패턴",
+        "lead": "11주차 실습 앱은 커밋 후 큐에 넣습니다. 그 사이에 죽으면 이벤트가 사라집니다.",
+        "code": "BEGIN;\n  UPDATE products SET stock = stock - 1 WHERE id = $1 AND stock >= 1;\n  INSERT INTO orders (...) VALUES (...) RETURNING id;\n  INSERT INTO outbox (topic, payload) VALUES ('order-created', '{\"orderId\": 42}');   -- 같은 트랜잭션\nCOMMIT;\n\n-- 별도 프로세스(릴레이)가 outbox를 읽어 큐에 넣고, 보낸 행은 표시\nSELECT * FROM outbox WHERE sent_at IS NULL ORDER BY id LIMIT 100 FOR UPDATE SKIP LOCKED;",
+        "file": "app/src/worker.ts",
+        "notes": [
+          "주문과 이벤트가 같은 트랜잭션에 들어가므로 ‘주문은 있는데 이벤트가 없는’ 상태가 생기지 않습니다. 릴레이가 같은 이벤트를 두 번 보낼 수는 있으므로 소비자는 멱등해야 합니다(11주차).",
+          "FOR UPDATE SKIP LOCKED는 여러 릴레이가 동시에 실행돼도 같은 행을 나눠 갖지 않게 합니다. PostgreSQL만으로 간단한 작업 큐를 만들 때도 쓰는 방식입니다."
+        ]
+      },
+      {
+        "title": "설계 문제를 푸는 순서",
+        "lead": "‘선착순 쿠폰 시스템을 설계하세요’ 같은 질문에 바로 기술 이름을 말하지 않고, 순서대로 좁혀 갑니다.",
+        "table": {
+          "headers": [
+            "단계",
+            "질문",
+            "선착순 쿠폰 예"
+          ],
+          "rows": [
+            [
+              "1. 요구사항",
+              "무엇을, 누가, 어떤 규칙으로?",
+              "10만 장, 1인 1장, 정각 오픈"
+            ],
+            [
+              "2. 규모 추정",
+              "초당 요청, 데이터 양, 읽기/쓰기 비율",
+              "오픈 순간 초당 5만 요청, 대부분 실패 응답"
+            ],
+            [
+              "3. API와 데이터",
+              "엔드포인트, 테이블, 제약",
+              "POST /coupons/:id/issue, UNIQUE(coupon,user)"
+            ],
+            [
+              "4. 핵심 흐름",
+              "정확성을 어디서 보장?",
+              "Redis 원자적 차감 → 큐 → DB 기록"
+            ],
+            [
+              "5. 병목과 장애",
+              "무엇이 먼저 터지나, 죽으면?",
+              "DB 쓰기, Redis 장애 시 정책, 중복 발급"
+            ],
+            [
+              "6. 측정",
+              "어떻게 증명?",
+              "k6 스파이크, 발급 수 정합성 검사"
+            ]
+          ]
+        },
+        "notes": [
+          "중간 과제 2는 이 문제의 작은 버전(DB만으로 정확성 보장)입니다. 트래픽이 커지면 Redis 같은 빠른 저장소에서 먼저 줄을 세우고, DB에는 비동기로 기록하는 식으로 확장합니다. 대신 Redis와 DB가 어긋났을 때의 복구 방법이 새로 필요해집니다.",
+          "정답이 하나인 문제가 아닙니다. 각 선택이 무엇을 얻고 무엇을 포기하는지(트레이드오프)를 말할 수 있는 것이 목표입니다."
+        ]
+      },
+      {
+        "title": "결제 API가 가끔 5초씩 느려지는데, 주문 서비스는 결제 호출에 타임아웃 없이 실패하면 3번 재시도합니다. 결제가 느려진 순간 주문 서비스에는 어떤 일이 생길까요?",
+        "lead": "먼저 자신의 말로 답하고, 해설을 열어 비교해 보세요.",
+        "kind": "CHECK YOUR UNDERSTANDING",
+        "answer": "요청마다 결제 응답을 기다리며 연결·메모리·이벤트 루프 작업이 쌓이고, 재시도가 결제 서비스에 부하를 3배로 더해 회복을 늦춥니다. 결국 결제와 상관없는 주문 조회까지 느려지는 연쇄 장애가 됩니다. 결제 호출에 짧은 타임아웃, 백오프·지터가 있는 제한된 재시도(멱등 키 필수), 실패가 이어지면 서킷 브레이커로 빠르게 실패시키고 ‘결제 확인 중’ 같은 대체 흐름을 두어야 합니다.",
+        "notes": []
+      }
+    ],
+    "track": "advanced"
+  },
+  {
+    "id": "S05",
+    "short": "리눅스 · OS 기초",
+    "title": "컨테이너 안에서 무슨 일이 일어나나",
+    "description": "프로세스와 시그널, 파일 디스크립터, 포트와 소켓 확인, 메모리·CPU 지표, 컨테이너 디버깅 명령을 익힙니다.",
+    "type": "심화 · 실습",
+    "part": "심화",
+    "sources": [
+      [
+        "Linux man pages · signal(7)",
+        "https://man7.org/linux/man-pages/man7/signal.7.html"
+      ],
+      [
+        "Linux man pages · ss(8)",
+        "https://man7.org/linux/man-pages/man8/ss.8.html"
+      ],
+      [
+        "Docker · docker exec",
+        "https://docs.docker.com/reference/cli/docker/container/exec/"
+      ],
+      [
+        "Kubernetes · Debug Running Pods",
+        "https://kubernetes.io/docs/tasks/debug/debug-application/debug-running-pod/"
+      ]
+    ],
+    "slides": [
+      {
+        "title": "왜 리눅스를 알아야 하나요?",
+        "lead": "서버와 컨테이너는 거의 리눅스에서 돌아갑니다. 장애가 나면 결국 셸에서 확인합니다.",
+        "table": {
+          "headers": [
+            "상황",
+            "필요한 지식"
+          ],
+          "rows": [
+            [
+              "Pod가 종료되는데 요청이 끊김",
+              "시그널 (SIGTERM, SIGKILL), PID 1"
+            ],
+            [
+              "EADDRINUSE, connection refused",
+              "포트·소켓 상태 확인"
+            ],
+            [
+              "EMFILE: too many open files",
+              "파일 디스크립터 한도"
+            ],
+            [
+              "OOMKilled, 느려짐",
+              "메모리·CPU 지표 읽기"
+            ],
+            [
+              "컨테이너 안에서 ‘되는지’ 확인",
+              "exec, 네트워크 도구"
+            ]
+          ]
+        },
+        "notes": [
+          "이 장의 명령은 macOS 터미널에서도 대부분 비슷하게 동작하지만, 결과 형식이 다를 수 있습니다. 컨테이너 안(리눅스)에서 실행해 보는 것을 권장합니다: docker compose exec db sh."
+        ]
+      },
+      {
+        "title": "프로세스와 시그널",
+        "lead": "‘종료해 주세요’(SIGTERM)와 ‘즉시 죽어’(SIGKILL)는 다릅니다. 앱은 SIGTERM만 처리할 수 있습니다.",
+        "table": {
+          "headers": [
+            "시그널",
+            "언제",
+            "앱이 처리할 수 있나"
+          ],
+          "rows": [
+            [
+              "SIGINT (2)",
+              "터미널에서 Ctrl+C",
+              "예"
+            ],
+            [
+              "SIGTERM (15)",
+              "docker stop, K8s Pod 종료",
+              "예 → 우아한 종료 (12주차)"
+            ],
+            [
+              "SIGKILL (9)",
+              "유예 시간 초과, kill -9, OOM",
+              "아니요 (즉시 종료)"
+            ]
+          ]
+        },
+        "code": "ps aux | grep -E 'node|PID' | grep -v grep     # 프로세스 목록\nkill -TERM <PID>                               # 정중하게 종료 요청\nkill -9 <PID>                                  # 강제 종료 (정리 코드 실행 안 됨)",
+        "notes": [
+          "컨테이너에서 CMD를 [\"npm\", \"start\"]로 두면 PID 1이 npm이 되고, npm이 SIGTERM을 node에 제대로 전달하지 못하는 경우가 있습니다. 실습 Dockerfile이 CMD [\"node\", ...]로 node를 직접 실행하는 이유입니다.",
+          "셸 형식 CMD(CMD node server.js)도 sh가 PID 1이 되어 같은 문제가 생길 수 있습니다. JSON 배열 형식을 씁니다. 필요하면 tini 같은 작은 init이나 docker run --init을 씁니다."
+        ]
+      },
+      {
+        "title": "실습: 포트와 연결 상태 보기",
+        "lead": "누가 어떤 포트를 듣고 있는지, 어떤 연결이 열려 있는지 확인합니다. 1·2주차 실습을 OS 쪽에서 다시 봅니다.",
+        "kind": "LAB",
+        "code": "# labs/net: node bind.mjs 실행 후\n# macOS\nlsof -nP -iTCP -sTCP:LISTEN | grep node\n# Linux\nss -ltnp | grep node\n\n# keep-alive 연결이 살아 있는 동안 연결 상태 (keepalive.mjs :4100)\nnode keepalive.mjs &\ncurl -s localhost:4100 localhost:4100 > /dev/null\nlsof -nP -iTCP:4100            # ESTABLISHED / TIME_WAIT 확인 (Linux: ss -tan | grep 4100)",
+        "file": "net/bind.mjs",
+        "notes": [
+          "LISTEN 줄에서 127.0.0.1:4001과 *:4002(또는 0.0.0.0:4002)의 차이를 확인하세요. 1주차의 ‘컨테이너 밖에서 접속이 안 되는 이유’를 OS가 보여 주는 방식입니다.",
+          "TIME_WAIT는 먼저 연결을 끊은 쪽에 잠깐 남는 정상 상태입니다. 연결을 매번 새로 맺는 클라이언트(keep-alive 없음)가 많으면 수천 개씩 쌓여 포트가 부족해질 수 있습니다(2주차).",
+          "EADDRINUSE가 나면 lsof -nP -iTCP:3000 -sTCP:LISTEN으로 그 포트를 쓰는 프로세스를 찾습니다."
+        ],
+        "expected": "bind.mjs의 두 포트가 서로 다른 주소로 LISTEN. curl 직후 4100 포트에 연결 상태가 보입니다.",
+        "trouble": "lsof 결과가 없으면 sudo가 필요할 수 있습니다. 프로세스는 jobs와 kill %1로 정리합니다."
+      },
+      {
+        "title": "모든 것은 파일 디스크립터",
+        "lead": "열린 파일, 소켓(연결), 파이프는 모두 프로세스의 번호표(fd)를 하나씩 씁니다. 한도가 있습니다.",
+        "code": "ulimit -n                         # 프로세스당 열 수 있는 fd 한도\nlsof -p <PID> | wc -l              # 지금 열린 fd 수\nls /proc/<PID>/fd | wc -l          # (Linux) 같은 정보",
+        "notes": [
+          "연결 하나가 fd 하나입니다. 동시 연결이 수천 개인 서버는 fd 한도에 걸려 EMFILE 오류를 낼 수 있습니다. 컨테이너 런타임이 정한 한도를 확인합니다.",
+          "fd가 시간이 지날수록 계속 늘어난다면 닫지 않은 파일·소켓이 있는 것입니다. S01의 메모리 누수와 같은 방식으로 추세를 봅니다."
+        ]
+      },
+      {
+        "title": "메모리와 CPU 지표 읽기",
+        "lead": "‘메모리 사용량’이라는 말에도 여러 숫자가 있습니다.",
+        "table": {
+          "headers": [
+            "지표",
+            "뜻"
+          ],
+          "rows": [
+            [
+              "RSS",
+              "프로세스가 실제로 점유한 물리 메모리. K8s 메모리 limit과 비교할 값에 가까움"
+            ],
+            [
+              "heapUsed / heapTotal",
+              "V8 JS 힙. Buffer 등은 여기에 안 잡힘"
+            ],
+            [
+              "load average",
+              "실행 대기 중인 작업 수의 평균. 코어 수보다 크면 CPU가 밀림"
+            ],
+            [
+              "CPU throttling",
+              "컨테이너 CPU limit 초과로 강제로 쉬는 시간"
+            ]
+          ]
+        },
+        "code": "docker stats --no-stream                 # 컨테이너별 CPU·메모리\nnode -e \"console.log(process.memoryUsage())\"\nkubectl top pod -n orders                # (metrics-server 필요)",
+        "notes": [
+          "Node는 컨테이너 메모리 limit을 보고 힙 한도를 정하지만, 버전과 환경에 따라 다를 수 있습니다. 힙은 여유가 있는데 OOMKilled라면 Buffer·네이티브 메모리를 의심합니다.",
+          "CPU limit이 0.5코어인 컨테이너는 100ms 중 50ms만 쓸 수 있습니다. 13주차의 /debug/block 같은 동기 작업은 throttling으로 훨씬 더 느려집니다. K8s 과정 심화 A07을 함께 보세요."
+        ]
+      },
+      {
+        "title": "실습: 컨테이너 안에서 디버깅하기",
+        "lead": "컨테이너 안에 들어가 ‘여기서는 무엇이 보이는가’를 확인합니다. 안과 밖의 localhost가 다르다는 것을 다시 봅니다.",
+        "kind": "LAB",
+        "code": "# labs/app\ndocker compose exec db sh\n  ps aux                         # PID 1이 무엇인지\n  cat /etc/resolv.conf           # 이 컨테이너가 쓰는 DNS\n  getent hosts redis             # compose 서비스 이름 → IP (3주차 DNS)\n  exit\n\ndocker compose exec redis redis-cli INFO clients | head -5\ndocker compose logs --tail=20 db",
+        "file": "app/compose.yaml",
+        "notes": [
+          "db 컨테이너에서 redis라는 이름이 IP로 풀리는 것은 Docker가 제공하는 내부 DNS 덕분입니다. K8s에서는 CoreDNS가 Service 이름을 같은 방식으로 풀어 줍니다.",
+          "운영 이미지에는 디버깅 도구가 없는 경우가 많습니다(distroless, alpine). K8s에서는 kubectl debug로 도구가 있는 임시 컨테이너를 같은 Pod에 붙여 확인합니다."
+        ],
+        "expected": "ps에서 PID 1이 postgres, getent에서 redis 서비스의 내부 IP, INFO clients에서 connected_clients 수.",
+        "trouble": "getent가 없다는 오류가 나면 nslookup redis 또는 ping -c1 redis로 대신합니다."
+      },
+      {
+        "title": "Node 컨테이너를 CMD [\"npm\", \"start\"]로 실행했더니, 배포할 때마다 종료 로그(shutdown_done) 없이 30초 뒤에 강제 종료됩니다. 원인은?",
+        "lead": "먼저 자신의 말로 답하고, 해설을 열어 비교해 보세요.",
+        "kind": "CHECK YOUR UNDERSTANDING",
+        "answer": "PID 1이 npm이고, npm이 SIGTERM을 node 프로세스에 전달하지 않거나 늦게 전달해 앱의 우아한 종료 코드가 실행되지 않습니다. 결국 terminationGracePeriodSeconds(기본 30초)가 지나 SIGKILL로 죽습니다. CMD [\"node\", ...]로 node를 직접 PID 1로 실행하거나 --init/tini를 써서 시그널이 앱에 전달되게 합니다.",
+        "notes": []
+      }
+    ],
+    "track": "advanced"
+  }
+]

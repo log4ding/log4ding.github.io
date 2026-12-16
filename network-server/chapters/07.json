@@ -1,0 +1,146 @@
+{
+  "id": "07",
+  "short": "DB ① SQL · 모델링",
+  "title": "데이터는 코드보다 오래 산다",
+  "description": "테이블 설계와 제약 조건, JOIN, 마이그레이션, N+1 쿼리를 PostgreSQL로 실습합니다.",
+  "type": "개념 + 실습",
+  "part": "PART 2 · 서버 기본기",
+  "sources": [
+    [
+      "PostgreSQL 튜토리얼",
+      "https://www.postgresql.org/docs/current/tutorial.html"
+    ],
+    [
+      "PostgreSQL 제약 조건",
+      "https://www.postgresql.org/docs/current/ddl-constraints.html"
+    ],
+    [
+      "OWASP · SQL Injection",
+      "https://owasp.org/www-community/attacks/SQL_Injection"
+    ]
+  ],
+  "slides": [
+    {
+      "title": "왜 관계형 DB부터 배우나요?",
+      "lead": "대부분의 서비스에서 ‘돈·재고·회원’처럼 틀리면 안 되는 데이터는 관계형 DB에 둡니다.",
+      "table": {
+        "headers": [
+          "종류",
+          "잘하는 일",
+          "예"
+        ],
+        "rows": [
+          [
+            "관계형 (RDB)",
+            "제약 조건, 트랜잭션, JOIN, 정확한 집계",
+            "PostgreSQL, MySQL"
+          ],
+          [
+            "문서형",
+            "구조가 자주 바뀌는 데이터, 한 덩어리 조회",
+            "MongoDB"
+          ],
+          [
+            "키-값",
+            "아주 빠른 단순 조회, 캐시, 세션, 큐",
+            "Redis (11주차)"
+          ],
+          [
+            "검색 엔진",
+            "전문 검색, 유사도",
+            "Elasticsearch, OpenSearch"
+          ]
+        ]
+      },
+      "notes": [
+        "‘SQL은 어렵고 ORM만 쓰면 된다’고 생각하기 쉽지만, 느린 쿼리·잘못된 동시성 처리는 결국 SQL 수준에서 이해해야 고칠 수 있습니다. 7·8주차는 SQL을 직접 쓰고 읽습니다.",
+        "실습 DB는 PostgreSQL 17입니다. docker compose로 띄운 db 컨테이너에 psql로 접속해 쿼리를 실행합니다."
+      ]
+    },
+    {
+      "title": "테이블 설계 읽기: 제약 조건은 마지막 방어선",
+      "lead": "migrations/001_init.sql의 users·products·orders·sessions를 읽어 봅니다.",
+      "code": "CREATE TABLE products (\n  id     BIGSERIAL PRIMARY KEY,\n  name   TEXT NOT NULL,\n  price  INTEGER NOT NULL CHECK (price >= 0),\n  stock  INTEGER NOT NULL CHECK (stock >= 0),     ← 재고는 음수가 될 수 없음\n  ...\n);\nCREATE TABLE orders (\n  user_id    BIGINT NOT NULL REFERENCES users(id),     ← 없는 회원의 주문 불가\n  product_id BIGINT NOT NULL REFERENCES products(id),\n  quantity   INTEGER NOT NULL CHECK (quantity > 0),\n  ...\n);",
+      "file": "app/migrations/001_init.sql",
+      "notes": [
+        "앱 코드에서 검증해도 버그·동시 요청·직접 SQL 실행으로 잘못된 값이 들어갈 수 있습니다. NOT NULL, UNIQUE, CHECK, FOREIGN KEY는 DB가 끝까지 지켜 주는 규칙입니다. 8주차의 경쟁 조건에서도 CHECK (stock >= 0)이 마지막에 막아 줍니다.",
+        "금액을 INTEGER(원 단위)로 저장한 이유: 부동소수점(0.1 + 0.2)은 돈 계산에 쓰지 않습니다. 소수점이 필요한 통화는 NUMERIC이나 최소 단위 정수를 씁니다.",
+        "sessions 테이블의 ON DELETE CASCADE는 회원을 지우면 세션도 함께 지운다는 뜻입니다. 주문에는 CASCADE를 두지 않았습니다. 주문 기록은 회원 탈퇴와 별개로 남아야 할 수 있기 때문입니다."
+      ]
+    },
+    {
+      "title": "일부러 중복 저장하는 경우도 있습니다",
+      "lead": "orders.total_price는 products.price × quantity로 계산할 수 있는데 왜 따로 저장할까요?",
+      "cards": [
+        [
+          "정규화",
+          "같은 사실은 한 곳에만 저장합니다. 상품 이름은 products에만 두고, 주문은 product_id로 가리킵니다."
+        ],
+        [
+          "스냅샷",
+          "주문 금액은 ‘주문한 순간의 가격’이라는 별개의 사실입니다. 상품 가격이 바뀌어도 과거 주문 금액은 바뀌면 안 됩니다."
+        ],
+        [
+          "판단 기준",
+          "‘원본이 바뀌면 이 값도 바뀌어야 하나?’ 예 → 참조, 아니요 → 복사해서 저장."
+        ]
+      ],
+      "notes": [
+        "배송 주소, 쿠폰 할인액, 환율처럼 ‘그 시점의 값’이 중요한 데이터는 주문에 복사해 둡니다. 반대로 회원 이메일처럼 항상 최신이어야 하는 값을 여기저기 복사하면 수정할 곳이 늘어나 불일치가 생깁니다."
+      ]
+    },
+    {
+      "title": "실습: psql로 직접 조회하기",
+      "lead": "DB 컨테이너 안의 psql로 접속해 SELECT·JOIN·GROUP BY를 실행합니다.",
+      "kind": "LAB",
+      "code": "docker compose exec db psql -U study -d orders\n\n-- psql 안에서\n\\dt                                       -- 테이블 목록\n\\d orders                                 -- 컬럼·제약·인덱스\nSELECT id, name, price, stock FROM products ORDER BY id LIMIT 5;\n\nSELECT o.id, u.email, p.name, o.quantity, o.total_price\nFROM orders o\nJOIN users u    ON u.id = o.user_id\nJOIN products p ON p.id = o.product_id\nORDER BY o.created_at DESC LIMIT 5;\n\nSELECT p.name, count(o.id) AS orders\nFROM products p LEFT JOIN orders o ON o.product_id = p.id\nGROUP BY p.id ORDER BY orders DESC LIMIT 5;\n\\q",
+      "notes": [
+        "6주차 실습에서 만든 주문이 JOIN 결과에 보입니다. 주문이 없다면 6주차의 201 요청을 몇 번 보내고 다시 실행하세요.",
+        "INNER JOIN은 양쪽에 짝이 있는 행만, LEFT JOIN은 왼쪽(products)의 모든 행을 남기고 짝이 없으면 NULL로 채웁니다. 그래서 ‘주문이 0건인 상품’까지 세려면 LEFT JOIN이 필요합니다.",
+        "\\d orders 출력의 Indexes 부분을 기억해 두세요. 8주차에 인덱스를 지웠다 만들며 차이를 봅니다."
+      ],
+      "expected": "상품 5개, 최근 주문 5개(이메일·상품명 포함), 주문 수 상위 상품 목록.",
+      "trouble": "psql: role 오류가 나면 -U study -d orders를 정확히 입력했는지, docker compose ps에서 db가 healthy인지 확인합니다."
+    },
+    {
+      "title": "스키마 변경은 마이그레이션 파일로",
+      "lead": "테이블 변경도 코드처럼 파일로 남기고, 순서대로 한 번씩만 적용합니다.",
+      "code": "migrations/\n  001_init.sql        ← 이미 적용됨 (수정하지 않음)\n  002_indexes.sql     ← 이미 적용됨\n  003_add_coupons.sql ← 새 변경은 새 파일로\n\n-- 적용 기록\nSELECT * FROM schema_migrations;",
+      "file": "app/src/migrate.ts",
+      "notes": [
+        "이미 적용된 마이그레이션 파일을 고치면 내 DB와 동료·운영 DB가 서로 다른 상태가 됩니다. 실수가 있었다면 고치는 새 파일을 추가합니다.",
+        "무중단 배포 중에는 구버전 코드와 신버전 코드가 같은 DB를 씁니다. 컬럼 이름 변경은 ‘새 컬럼 추가 → 양쪽에 쓰기 → 신버전 배포 → 옛 컬럼 삭제’처럼 여러 번에 나눕니다(expand & contract). 6주차의 API 계약 변경 순서와 같은 원리입니다.",
+        "실무에서는 Prisma Migrate, Drizzle Kit, Flyway 같은 도구가 이 일을 합니다. 실습의 migrate.ts는 그 핵심(순서, 한 번만, 트랜잭션 안에서)을 50줄로 보여 줍니다."
+      ]
+    },
+    {
+      "title": "N+1 쿼리: 목록 하나에 쿼리 수십 개",
+      "lead": "목록을 가져온 뒤, 각 항목마다 추가 쿼리를 보내는 패턴입니다. ORM에서 특히 눈에 안 띄게 생깁니다.",
+      "kind": "LAB",
+      "code": "# 서버를 DEBUG_ROUTES=true로 다시 실행\nDEBUG_ROUTES=true npm start\n\ncurl -s -w '\\n%{time_total}s\\n' 'localhost:3000/debug/n-plus-one?limit=50' | tail -c 80\ncurl -s -w '\\n%{time_total}s\\n' 'localhost:3000/debug/joined?limit=50'     | tail -c 80",
+      "file": "app/src/app.ts",
+      "notes": [
+        "n-plus-one은 상품 50개를 가져온 뒤 상품마다 주문 수를 따로 셉니다. 쿼리 51번입니다. joined는 LEFT JOIN + GROUP BY 한 번으로 같은 결과를 만듭니다. 응답의 queries 값과 걸린 시간을 비교하세요.",
+        "로컬에서는 DB가 바로 옆이라 차이가 작아 보입니다. 운영처럼 DB 왕복이 1~2ms만 되어도 51번이면 100ms가 됩니다. 2주차의 ‘왕복 시간’이 쌓이는 것입니다.",
+        "ORM의 지연 로딩(order.product를 접근할 때마다 쿼리)이 대표적인 원인입니다. 쿼리 로그를 켜고 화면 하나를 열 때 쿼리가 몇 개 나가는지 세어 보는 습관이 좋습니다."
+      ],
+      "expected": "같은 결과에 대해 queries: 51 vs queries: 1, 시간은 n-plus-one 쪽이 더 깁니다."
+    },
+    {
+      "title": "SQL은 값과 명령을 분리해서 보냅니다",
+      "lead": "사용자 입력을 SQL 문자열에 이어 붙이면, 입력이 명령으로 실행될 수 있습니다.",
+      "code": "// ❌ 문자열 이어 붙이기: email에 ' OR '1'='1 이 들어오면?\npool.query(`SELECT * FROM users WHERE email = '${email}'`);\n\n// ✅ 매개변수: 값은 따로 전달되어 절대 SQL로 해석되지 않음\npool.query('SELECT * FROM users WHERE email = $1', [email]);",
+      "notes": [
+        "실습 앱의 모든 쿼리는 $1, $2 매개변수를 씁니다. ORM과 쿼리 빌더도 내부적으로 이렇게 보냅니다. 다만 ORM의 raw 쿼리 기능에 문자열을 이어 붙이면 똑같이 위험합니다.",
+        "ORDER BY 컬럼 이름처럼 매개변수로 넣을 수 없는 부분은, 허용 목록(['created_at','price'])에 있는 값만 고르는 방식으로 처리합니다."
+      ]
+    },
+    {
+      "title": "관리자가 상품 가격을 1,000원에서 1,500원으로 바꿨습니다. 지난주 주문의 금액도 바뀌어야 할까요? 테이블 설계는 어떻게 되어 있나요?",
+      "lead": "먼저 자신의 말로 답하고, 해설을 열어 비교해 보세요.",
+      "kind": "CHECK YOUR UNDERSTANDING",
+      "answer": "바뀌면 안 됩니다. 주문 금액은 주문 시점의 가격이라는 별개의 사실이므로 orders.total_price에 복사해 저장해 두었습니다. products.price는 현재 판매가이고, 과거 주문은 total_price를 읽습니다. 반대로 상품 이름처럼 항상 최신이어야 하는 값은 product_id로 참조합니다.",
+      "notes": []
+    }
+  ]
+}

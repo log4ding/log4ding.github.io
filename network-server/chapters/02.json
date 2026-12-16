@@ -1,0 +1,231 @@
+{
+  "id": "02",
+  "short": "TCP · 연결 · 타임아웃",
+  "title": "연결은 비싸고, 요청은 싸다",
+  "description": "TCP 연결과 HTTP 요청이 다르다는 것을 관찰하고, L4 분산과 타임아웃의 함정을 이해합니다.",
+  "type": "개념 + 실습",
+  "part": "PART 1 · 네트워크",
+  "sources": [
+    [
+      "MDN · HTTP 연결 관리",
+      "https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Connection_management_in_HTTP_1.x"
+    ],
+    [
+      "Node.js server.keepAliveTimeout",
+      "https://nodejs.org/api/http.html#serverkeepalivetimeout"
+    ],
+    [
+      "MDN · HTTP/2·3 진화",
+      "https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Evolution_of_HTTP"
+    ]
+  ],
+  "slides": [
+    {
+      "title": "TCP가 대신 해 주는 일",
+      "lead": "네트워크는 패킷을 잃어버리고 순서를 바꿉니다. TCP는 그 위에서 ‘믿을 수 있는 통로’를 만듭니다.",
+      "table": {
+        "headers": [
+          "",
+          "TCP",
+          "UDP"
+        ],
+        "rows": [
+          [
+            "연결",
+            "시작 전에 연결을 맺음",
+            "연결 없이 바로 보냄"
+          ],
+          [
+            "순서·재전송",
+            "보장 (잃어버리면 다시 보냄)",
+            "보장하지 않음"
+          ],
+          [
+            "속도 조절",
+            "받는 쪽·네트워크 상황에 맞춤",
+            "없음"
+          ],
+          [
+            "주로 쓰는 곳",
+            "HTTP/1.1·2, DB 연결, SSH",
+            "DNS 조회, 화상통화, HTTP/3(QUIC)"
+          ]
+        ]
+      },
+      "notes": [
+        "HTTP/1.1과 HTTP/2는 TCP 위에서, HTTP/3는 UDP 위의 QUIC이라는 프로토콜 위에서 동작합니다. QUIC은 TCP가 하던 신뢰성 기능을 직접 구현한 것이라, ‘UDP라서 믿을 수 없다’는 뜻은 아닙니다.",
+        "서버 개발에서 TCP를 직접 다룰 일은 드뭅니다. 다만 ‘연결을 맺는 데 비용이 든다’, ‘연결은 재사용된다’는 두 가지 성질이 성능·분산·장애 양상을 결정합니다."
+      ]
+    },
+    {
+      "title": "연결을 맺는 데는 왕복 시간이 듭니다",
+      "lead": "3-way handshake 한 번 + TLS 합의까지 끝나야 첫 HTTP 요청을 보낼 수 있습니다.",
+      "flow": [
+        "SYN →",
+        "← SYN-ACK",
+        "ACK →",
+        "TLS 합의 (1~2 왕복)",
+        "GET /api →",
+        "← 200 OK"
+      ],
+      "notes": [
+        "서울↔미국 서부처럼 왕복 시간(RTT)이 150ms라면, 연결과 TLS에만 300ms 이상이 쓰일 수 있습니다. 같은 연결을 재사용하면 두 번째 요청부터는 이 비용이 없습니다.",
+        "서버 입장에서도 같습니다. API 서버가 DB나 다른 서비스에 요청할 때마다 새 연결을 맺으면 느리고 자원을 많이 씁니다. 그래서 DB 커넥션 풀(8주차)과 HTTP keep-alive agent가 존재합니다."
+      ]
+    },
+    {
+      "title": "연결과 요청은 다릅니다: keep-alive",
+      "lead": "HTTP/1.1은 기본적으로 한 연결로 여러 요청을 차례로 보냅니다. HTTP/2는 한 연결로 동시에 보냅니다.",
+      "table": {
+        "headers": [
+          "",
+          "HTTP/1.1",
+          "HTTP/2"
+        ],
+        "rows": [
+          [
+            "연결당 동시 요청",
+            "1개 (끝나야 다음)",
+            "여러 개 (스트림)"
+          ],
+          [
+            "브라우저 연결 수",
+            "도메인당 최대 6개 정도",
+            "보통 도메인당 1개"
+          ],
+          [
+            "연결 재사용",
+            "keep-alive로 재사용",
+            "항상 재사용"
+          ]
+        ]
+      },
+      "notes": [
+        "개발자도구 Network 탭에서 Connection ID 열을 켜 보세요(열 제목 우클릭). 여러 요청이 같은 ID를 공유하면 같은 연결을 재사용한 것입니다.",
+        "서버는 일정 시간 요청이 없으면 연결을 닫습니다(idle timeout). Node.js 기본값은 5초입니다. 이 값이 앞단 로드밸런서보다 짧으면 문제가 생기는데, 뒤의 ‘타임아웃’ 장에서 봅니다."
+      ]
+    },
+    {
+      "title": "실습: 연결 번호를 붙여 요청을 관찰",
+      "lead": "서버가 TCP 연결마다 번호를 붙여 응답에 넣습니다. curl 사용법에 따라 번호가 달라지는지 봅니다.",
+      "kind": "LAB",
+      "code": "# network-server/labs/net 폴더에서\nnode keepalive.mjs\n\n# 다른 터미널: 한 번의 curl로 3개 요청 → 같은 연결 재사용\ncurl -s localhost:4100 localhost:4100 localhost:4100\n\n# curl을 3번 실행 → 매번 새 연결\nfor i in 1 2 3; do curl -s localhost:4100; done",
+      "file": "net/keepalive.mjs",
+      "notes": [
+        "첫 명령은 connection 값이 모두 같고 requestOnThisConnection이 1, 2, 3으로 늘어납니다. 두 번째 명령은 connection 값이 매번 다르고 clientPort(임시 포트)도 매번 바뀝니다.",
+        "서버 터미널의 [open]/[close] 로그도 보세요. 요청 수와 연결 수가 다르다는 것이 이번 주의 핵심입니다. 다음 장에서 이것이 로드밸런싱에 어떤 영향을 주는지 봅니다."
+      ],
+      "expected": "첫 명령: connection 1, 요청 1·2·3. 두 번째: connection 2, 3, 4가 각각 요청 1개.",
+      "trouble": "Windows PowerShell의 curl은 Invoke-WebRequest의 별칭일 수 있습니다. curl.exe로 실행하세요."
+    },
+    {
+      "title": "연결 단위로 나누면 한쪽으로 쏠릴 수 있습니다",
+      "lead": "L4 로드밸런서는 ‘새 연결’을 어디로 보낼지만 정합니다. 그 연결 위의 요청은 모두 같은 곳으로 갑니다.",
+      "cards": [
+        [
+          "K8s Service (L4)",
+          "새 연결이 생길 때 Pod 하나를 고릅니다. keep-alive 연결 하나로 1만 건을 보내면 1만 건이 한 Pod로 갑니다."
+        ],
+        [
+          "쏠림이 잘 생기는 경우",
+          "서버→서버 호출(연결 풀), gRPC·HTTP/2(긴 연결 하나), Pod를 늘린 직후(기존 연결은 그대로)."
+        ],
+        [
+          "해결 방향",
+          "요청 단위로 고르는 L7 프록시(Ingress·Envoy·서비스 메시), 연결 최대 수명 설정, 클라이언트 쪽 분산."
+        ]
+      ],
+      "notes": [
+        "K8s 과정 5주차의 ‘포트 포워딩은 Pod 한 개로 연결된다’도 같은 현상입니다. 포트 포워딩은 연결 하나를 특정 Pod에 묶습니다.",
+        "브라우저 사용자가 많을 때는 연결도 많아 자연스럽게 퍼집니다. 문제는 소수의 클라이언트가 많은 요청을 보내는 서버 간 통신에서 주로 드러납니다. ‘Pod를 늘렸는데 CPU는 한 Pod만 높다’면 먼저 의심합니다."
+      ]
+    },
+    {
+      "title": "타임아웃은 하나가 아닙니다",
+      "lead": "‘타임아웃 났어요’라는 말만으로는 원인을 알 수 없습니다. 어느 단계의 타임아웃인지 나눠야 합니다.",
+      "table": {
+        "headers": [
+          "종류",
+          "언제 걸리나",
+          "흔한 원인"
+        ],
+        "rows": [
+          [
+            "connect timeout",
+            "연결(SYN)에 응답이 없음",
+            "서버 다운, 방화벽, 잘못된 주소"
+          ],
+          [
+            "read / response timeout",
+            "연결은 됐는데 응답이 늦음",
+            "느린 쿼리, 외부 API 지연, 과부하"
+          ],
+          [
+            "idle (keep-alive) timeout",
+            "연결에 요청이 한동안 없음",
+            "정상 정리. 단, 양쪽 값이 어긋나면 오류"
+          ],
+          [
+            "전체 마감 (deadline)",
+            "요청 전체가 정해진 시간을 넘음",
+            "여러 단계가 조금씩 느려 합계 초과"
+          ]
+        ]
+      },
+      "code": "// 클라이언트: 요청 전체에 3초 제한 (labs/nextjs/lib/orders-api.ts)\nfetch(url, { signal: AbortSignal.timeout(3000) });\n\n// 서버: 앞단 LB의 idle timeout(예: 60초)보다 길게 (labs/app/src/server.ts)\nserver.keepAliveTimeout = 65_000;\nserver.headersTimeout = 66_000;",
+      "notes": [
+        "앞단 로드밸런서가 60초 동안 연결을 유지하려는데 Node 서버가 5초 만에 닫으면, LB가 이미 닫힌 연결에 요청을 보내 간헐적인 502가 납니다. 그래서 서버의 keep-alive 시간을 LB보다 길게 둡니다.",
+        "타임아웃이 없는 요청은 가장 위험합니다. 외부 API가 멈추면 요청이 끝나지 않고 쌓여, 결국 연결·메모리가 바닥납니다. 서버 코드에서 밖으로 나가는 모든 호출에는 타임아웃을 둡니다."
+      ]
+    },
+    {
+      "title": "HTTP/1.1 · HTTP/2 · HTTP/3",
+      "lead": "버전은 ‘같은 요청을 어떻게 실어 나르나’의 차이입니다. 메서드·상태 코드·헤더의 의미는 같습니다.",
+      "table": {
+        "headers": [
+          "",
+          "HTTP/1.1",
+          "HTTP/2",
+          "HTTP/3"
+        ],
+        "rows": [
+          [
+            "전송",
+            "TCP",
+            "TCP",
+            "QUIC (UDP)"
+          ],
+          [
+            "형식",
+            "텍스트",
+            "바이너리 프레임",
+            "바이너리 프레임"
+          ],
+          [
+            "동시 요청",
+            "연결 여러 개 필요",
+            "한 연결에서 다중화",
+            "한 연결에서 다중화"
+          ],
+          [
+            "패킷 손실 시",
+            "그 연결 전체 대기",
+            "TCP 수준에서 전체 대기",
+            "해당 스트림만 대기"
+          ]
+        ]
+      },
+      "notes": [
+        "브라우저↔CDN·로드밸런서 구간은 HTTP/2·3을 쓰고, 그 뒤 프록시↔앱 서버 구간은 HTTP/1.1인 경우가 흔합니다. 구간마다 버전이 다를 수 있습니다.",
+        "개발자도구 Network 탭의 Protocol 열에 h2, h3가 보이면 해당 버전입니다. 로컬 개발 서버는 대부분 http/1.1입니다."
+      ]
+    },
+    {
+      "title": "다른 서버 1대가 keep-alive로 우리 API를 호출합니다. Pod를 1개에서 3개로 늘렸는데 요청이 여전히 첫 Pod로만 갑니다. 왜일까요?",
+      "lead": "먼저 자신의 말로 답하고, 해설을 열어 비교해 보세요.",
+      "kind": "CHECK YOUR UNDERSTANDING",
+      "answer": "K8s Service는 L4라서 ‘새 연결’을 만들 때만 Pod를 고릅니다. 호출하는 서버가 이미 맺어 둔 keep-alive 연결을 계속 재사용하므로, 그 연결이 붙어 있는 첫 Pod로 요청이 계속 갑니다. 연결이 끊기고 새로 맺어질 때 비로소 다른 Pod로 퍼집니다. 요청 단위 분산이 필요하면 L7 프록시를 두거나 연결 최대 수명을 설정합니다.",
+      "notes": []
+    }
+  ]
+}

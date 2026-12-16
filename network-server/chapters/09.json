@@ -1,0 +1,220 @@
+{
+  "id": "09",
+  "short": "인증 · 인가 · 보안",
+  "title": "누구인지, 무엇을 해도 되는지",
+  "description": "비밀번호 저장, 세션과 토큰, 쿠키 속성, OAuth 흐름, API 보안 위험을 실습 앱으로 확인합니다.",
+  "type": "개념 + 실습",
+  "part": "PART 2 · 서버 기본기",
+  "sources": [
+    [
+      "OWASP · Password Storage",
+      "https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html"
+    ],
+    [
+      "OWASP · API Security Top 10",
+      "https://owasp.org/API-Security/editions/2023/en/0x11-t10/"
+    ],
+    [
+      "MDN · Set-Cookie",
+      "https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie"
+    ],
+    [
+      "OAuth 2.0 for Browser-Based Apps",
+      "https://datatracker.ietf.org/doc/draft-ietf-oauth-browser-based-apps/"
+    ]
+  ],
+  "slides": [
+    {
+      "title": "인증과 인가는 다른 질문입니다",
+      "lead": "인증(Authentication)은 ‘누구인가’, 인가(Authorization)는 ‘그 사람이 이걸 해도 되는가’입니다.",
+      "code": "// src/app.ts\nr.add('PATCH', '/products/:id', async ctx => {\n  await authenticate(deps, ctx);   // 쿠키의 세션 → userId, role   (없으면 401)\n  requireRole(ctx, 'admin');       // 관리자인가                    (아니면 403)\n  ...\n});\n\n// 주문 목록은 '로그인했는가'뿐 아니라 '내 주문인가'까지\n'SELECT * FROM orders WHERE user_id = $1 ...', [ctx.userId]",
+      "file": "app/src/app.ts",
+      "notes": [
+        "인가 검사는 화면이 아니라 서버의 모든 엔드포인트에서 합니다. 관리자 메뉴를 숨겨도 PATCH 요청은 curl로 보낼 수 있습니다.",
+        "가장 흔한 API 취약점은 ‘로그인은 확인했지만 그 자원의 주인인지는 확인하지 않은’ 경우입니다. GET /orders/123에서 123번이 내 주문인지 확인하지 않으면 숫자를 바꿔 남의 주문을 볼 수 있습니다(BOLA)."
+      ]
+    },
+    {
+      "title": "비밀번호는 복호화할 수 없게 저장합니다",
+      "lead": "암호화(되돌릴 수 있음)가 아니라, 일부러 느린 해시 + 사용자마다 다른 salt로 저장합니다.",
+      "code": "// src/auth.ts\nconst salt = randomBytes(16);\nconst hash = await scrypt(password, salt, 32);\n// 저장 형식: scrypt$<salt hex>$<hash hex>\n\n// 확인: 같은 salt로 다시 해시해서 비교 (비교 시간도 일정하게)\ntimingSafeEqual(expected, actual);",
+      "file": "app/src/auth.ts",
+      "notes": [
+        "salt가 같으면 같은 비밀번호가 같은 해시가 되어, 미리 계산해 둔 표로 한 번에 풀립니다. 사용자마다 다른 salt를 쓰면 하나씩 따로 공격해야 합니다.",
+        "SHA-256 같은 빠른 해시는 GPU로 초당 수십억 번 시도할 수 있어 부적합합니다. scrypt·bcrypt·Argon2id처럼 일부러 느리고 메모리를 쓰는 함수를 씁니다. 이 느림 때문에 로그인 API가 CPU를 많이 쓰고, 부하 테스트에서 병목이 될 수 있습니다(심화 S01).",
+        "로그인 실패 응답은 ‘이메일이 없음’과 ‘비밀번호 틀림’을 구분하지 않습니다. 구분하면 가입 여부를 알아내는 데 쓰입니다."
+      ]
+    },
+    {
+      "title": "세션과 토큰(JWT), 무엇이 다를까",
+      "lead": "둘 다 ‘로그인한 상태’를 다음 요청에 전달하는 방법입니다. 정보를 어디에 두느냐가 다릅니다.",
+      "table": {
+        "headers": [
+          "",
+          "서버 세션 (실습 앱)",
+          "자체 포함 토큰 (JWT)"
+        ],
+        "rows": [
+          [
+            "브라우저가 가진 것",
+            "의미 없는 무작위 ID (쿠키)",
+            "사용자 정보 + 서명 (쿠키 또는 헤더)"
+          ],
+          [
+            "서버가 확인하는 법",
+            "DB·Redis에서 ID 조회",
+            "서명만 검증 (조회 없음)"
+          ],
+          [
+            "즉시 로그아웃·강제 만료",
+            "쉬움 (행 삭제)",
+            "어려움 (만료 전까지 유효)"
+          ],
+          [
+            "서버 여러 대",
+            "공유 저장소 필요",
+            "키만 공유하면 됨"
+          ],
+          [
+            "잘 맞는 곳",
+            "일반 웹 서비스",
+            "서비스 간 호출, 짧은 수명 + 갱신 토큰"
+          ]
+        ]
+      },
+      "notes": [
+        "JWT는 내용이 서명되어 있을 뿐 암호화된 것이 아닙니다. base64를 풀면 누구나 읽을 수 있으므로 민감한 정보를 넣지 않습니다.",
+        "‘세션은 확장이 안 된다’는 말은 서버 메모리에 세션을 둘 때 이야기입니다. DB나 Redis에 두면 Pod가 여러 개여도 문제없습니다. 실습 앱은 sessions 테이블을 씁니다."
+      ]
+    },
+    {
+      "title": "쿠키 속성이 보안을 결정합니다",
+      "lead": "세션 쿠키 한 줄에 붙은 속성들이 XSS·CSRF·도청을 막습니다.",
+      "code": "Set-Cookie: sid=V2h…; Path=/; HttpOnly; SameSite=Lax; Max-Age=28800; Secure",
+      "table": {
+        "headers": [
+          "속성",
+          "막는 것"
+        ],
+        "rows": [
+          [
+            "HttpOnly",
+            "JS(document.cookie)로 읽기 → XSS로 세션 탈취"
+          ],
+          [
+            "Secure",
+            "http(평문)로 전송 → 도청. 운영(HTTPS)에서는 필수"
+          ],
+          [
+            "SameSite=Lax",
+            "다른 사이트의 POST·fetch에 쿠키 첨부 → CSRF"
+          ],
+          [
+            "Max-Age / Expires",
+            "무기한 로그인 유지"
+          ],
+          [
+            "Domain 생략",
+            "하위 도메인 전체로 쿠키 공유"
+          ]
+        ]
+      },
+      "notes": [
+        "토큰을 localStorage에 두면 XSS 한 번으로 그대로 읽혀 외부로 보낼 수 있습니다. HttpOnly 쿠키는 JS가 읽을 수 없어 피해 범위가 줄어듭니다. FE에서 ‘토큰 어디에 저장하지?’ 고민의 서버 쪽 답입니다.",
+        "실습 앱은 로컬 http에서 동작하도록 Secure를 COOKIE_SECURE=true일 때만 붙입니다. 4주차처럼 프록시에서 TLS를 종료한다면 X-Forwarded-Proto를 보고 판단하는 방식도 있습니다."
+      ]
+    },
+    {
+      "title": "실습: 쿠키로 로그인 흐름 따라가기",
+      "lead": "가입 → 로그인 → 내 정보 → 권한 없는 작업(403) → 관리자 승격 → 성공 → 로그아웃 순서로 확인합니다.",
+      "kind": "LAB",
+      "code": "# 계정 만들고 로그인 (쿠키를 jar 파일에 저장)\ncurl -s -X POST localhost:3000/signup -H 'Content-Type: application/json' -d '{\"email\":\"me@study.local\",\"password\":\"password123\"}'\ncurl -s -c jar -X POST localhost:3000/login -H 'Content-Type: application/json' -d '{\"email\":\"me@study.local\",\"password\":\"password123\"}'\n\ncurl -s -i -b jar localhost:3000/me | grep -E 'HTTP/|email'       # 200\ncat jar                                                             # HttpOnly 표시와 sid 값\n\ncurl -s -b jar -X PATCH localhost:3000/products/1 -H 'Content-Type: application/json' -d '{\"price\":1200}'   # 403\n\n# 관리자로 승격 (DB에서 직접)\ndocker compose exec db psql -U study -d orders -c \"UPDATE users SET role='admin' WHERE email='me@study.local'\"\ncurl -s -b jar -X PATCH localhost:3000/products/1 -H 'Content-Type: application/json' -d '{\"price\":1200}'   # 200\n\ncurl -s -b jar -c jar -X POST localhost:3000/logout\ncurl -s -i -b jar localhost:3000/me | head -1                       # 401",
+      "notes": [
+        "role은 세션이 아니라 매 요청마다 DB에서 읽기 때문에 승격이 바로 반영됩니다. JWT에 role을 넣었다면 토큰을 다시 받을 때까지 이전 권한이 유지됩니다. 반대로 권한을 뺏을 때도 마찬가지입니다.",
+        "로그아웃은 서버의 sessions 행을 지우고 쿠키도 Max-Age=0으로 지웁니다. 쿠키만 지우면, 누군가 미리 복사해 둔 sid로 계속 접속할 수 있습니다."
+      ],
+      "expected": "/me 200 → PATCH 403(forbidden) → 승격 후 200 → 로그아웃 후 /me 401.",
+      "trouble": "PATCH가 계속 403이면 UPDATE 결과가 UPDATE 1인지 확인합니다(이메일 오타). 401이면 jar 파일 경로와 -b 옵션을 확인합니다."
+    },
+    {
+      "title": "‘Google로 로그인’은 OAuth 2.0 + OIDC",
+      "lead": "비밀번호를 우리가 받지 않고, 신뢰하는 제공자가 확인한 결과를 받습니다.",
+      "flow": [
+        "로그인 버튼 → 제공자로 이동",
+        "사용자가 제공자에서 로그인·동의",
+        "code를 붙여 우리 서버로 돌아옴",
+        "서버가 code + 비밀값으로 토큰 교환",
+        "ID 토큰 검증 → 우리 세션 발급"
+      ],
+      "notes": [
+        "code를 토큰으로 바꾸는 단계는 서버에서 합니다. 클라이언트 비밀값을 브라우저에 둘 수 없기 때문입니다. 브라우저만으로 진행하는 경우에는 PKCE로 중간 탈취를 막습니다.",
+        "ID 토큰은 ‘누구인지’(OIDC), access token은 ‘제공자 API를 무엇까지 쓸 수 있는지’(OAuth)입니다. 우리 서비스 로그인에는 ID 토큰을 검증한 뒤 우리 세션을 따로 발급하는 구성이 흔합니다.",
+        "직접 구현하지 말고 검증된 라이브러리나 인증 서비스(Auth.js, 클라우드 인증 서비스 등)를 씁니다. state·nonce 검증, 리다이렉트 URL 허용 목록 같은 세부 사항에서 실수가 많습니다."
+      ]
+    },
+    {
+      "title": "API에서 자주 터지는 보안 문제",
+      "lead": "OWASP API Security Top 10 중 실습 앱에서 바로 확인할 수 있는 것들입니다.",
+      "table": {
+        "headers": [
+          "위험",
+          "예",
+          "실습 앱의 방어"
+        ],
+        "rows": [
+          [
+            "객체 수준 인가 누락 (BOLA)",
+            "GET /orders?user=다른사람",
+            "모든 쿼리에 WHERE user_id = 세션 사용자"
+          ],
+          [
+            "속성 수준 인가 누락",
+            "PATCH 본문에 role: 'admin' 끼워 넣기",
+            "price·stock만 골라서 반영 (허용 목록)"
+          ],
+          [
+            "인증 취약",
+            "비밀번호 무차별 대입",
+            "느린 해시 + rate limit(다음 장)"
+          ],
+          [
+            "무제한 자원 사용",
+            "limit=1000000, 거대한 본문",
+            "limit 최대 100, 본문 64KB"
+          ],
+          [
+            "주입 (Injection)",
+            "SQL 문자열 연결",
+            "매개변수 쿼리 ($1)"
+          ],
+          [
+            "SSRF",
+            "‘이 URL 미리보기’ 기능으로 내부망 호출",
+            "(해당 기능 없음) 허용 목록·내부 주소 차단"
+          ]
+        ]
+      },
+      "notes": [
+        "요청 본문을 그대로 UPDATE에 넣는(…req.body) 코드가 ‘속성 수준 인가 누락’의 전형입니다. ORM의 update(req.body)도 같습니다. 바꿀 수 있는 필드를 명시적으로 고릅니다.",
+        "CSRF는 SameSite 쿠키로 대부분 막히지만, GET으로 상태를 바꾸면 SameSite=Lax로도 막히지 않습니다(6주차의 안전한 메서드 규칙)."
+      ]
+    },
+    {
+      "title": "Rate limit: 너무 많이 오면 429",
+      "lead": "로그인 시도·비싼 API·외부 공개 API에는 단위 시간당 요청 수 제한을 둡니다.",
+      "code": "// Redis로 만드는 가장 단순한 고정 창 제한 (실습 앱에는 없음, 과제·확장용 예시)\nconst key = `rl:login:${ip}:${Math.floor(Date.now() / 60_000)}`;\nconst count = await redis.incr(key);\nif (count === 1) await redis.expire(key, 60);\nif (count > 10) {\n  res.setHeader('Retry-After', '60');\n  throw new HttpError(429, 'rate_limited', '잠시 후 다시 시도하세요');\n}",
+      "notes": [
+        "Pod가 여러 개면 메모리 카운터는 Pod마다 따로 세므로 Redis처럼 공유 저장소를 씁니다. 더 앞단(API Gateway, Ingress, CDN)에서 막으면 앱까지 오지도 않아 효율적입니다.",
+        "기준 키로 IP를 쓸 때는 3주차의 X-Forwarded-For 신뢰 문제를 기억하세요. 프록시 뒤에서 socket 주소를 쓰면 모든 사용자가 프록시 IP 하나로 보여 한꺼번에 막힙니다.",
+        "FE는 429와 Retry-After를 받으면 바로 재시도하지 않고 기다려야 합니다. 바로 재시도하는 클라이언트가 많으면 장애를 키웁니다(심화 S04)."
+      ]
+    },
+    {
+      "title": "GET /orders/:id 엔드포인트를 추가하면서 로그인 여부(authenticate)만 확인했습니다. 충분할까요?",
+      "lead": "먼저 자신의 말로 답하고, 해설을 열어 비교해 보세요.",
+      "kind": "CHECK YOUR UNDERSTANDING",
+      "answer": "부족합니다. 로그인한 사용자라면 id 숫자를 바꿔 다른 사람의 주문을 볼 수 있습니다(BOLA). 쿼리에 WHERE id = $1 AND user_id = $2(세션 사용자)를 넣어 ‘내 주문’만 조회되게 하고, 남의 주문이면 403 대신 404로 응답해 존재 여부도 숨기는 것이 일반적입니다.",
+      "notes": []
+    }
+  ]
+}

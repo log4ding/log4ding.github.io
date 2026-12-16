@@ -1,8 +1,22 @@
 # log4ding · Learning Notes
 
-[Kubernetes for Frontend](./k8s/)
+[Kubernetes for Frontend](./k8s/) · [Network & Server for Frontend](./network-server/)
 
-강의 파일은 `k8s/chapters/*.json` 및 `k8s/advanced/*.json`에서 관리합니다. `node scripts/build.mjs`를 실행하면 폴더를 읽어 강의 목록을 생성합니다. `node scripts/serve.mjs`로 로컬 미리보기를 실행합니다.
+`node scripts/build.mjs`를 실행하면 두 러닝 패스의 폴더를 읽어 각각 `catalog.json`을 생성하고, `node scripts/verify.mjs`로 구조·실습 파일·과제 배점을 검사합니다.
+
+## Network & Server for Frontend (LEARNING PATH / 02)
+
+기본 13주(PART 1 네트워크 · PART 2 서버 기본기 · PART 3 운영과 확장) + 심화 5챕터(프로파일링·이벤트 루프, Next.js를 서버로 보기, Next.js 캐시와 배포, 시스템 설계, 리눅스·OS). 강의는 `network-server/chapters/*.json`·`network-server/advanced/*.json`, 실습은 `network-server/labs/`에 있습니다.
+
+- `labs/net`: 바인딩·keep-alive·nginx 리버스 프록시·TLS 실습 (1~4주차)
+- `labs/app`: Node.js 22.6+ TypeScript 주문 API + PostgreSQL 17 + Redis, 통합 테스트, 경쟁 조건 스크립트, k6 시나리오, K8s 매니페스트 (5~13주차)
+- `labs/nextjs`: Next.js 16 BFF·Server Action·standalone Dockerfile (심화 S02·S03)
+
+검증 범위: 실습 앱·테스트·k6·nginx·Next.js 이미지는 Docker로 로컬에서 실행해 확인했습니다. K8s 매니페스트는 클러스터에 적용하지 않고 문법만 확인했습니다.
+
+## Kubernetes for Frontend (LEARNING PATH / 01)
+
+강의 파일은 `k8s/chapters/*.json` 및 `k8s/advanced/*.json`에서 관리합니다. `node scripts/serve.mjs`로 로컬 미리보기를 실행합니다.
 
 기본 10주 + 심화 7챕터·138개 슬라이드에 개념, 상세 해설, 실습 명령, 예상 결과, 확인 문제와 공식 문서 링크를 포함합니다. 발표 모드, 전체 읽기, 키보드 이동, 코드 복사, 로컬 학습 완료 표시를 지원합니다. 9주차에는 Rolling Update·Blue-Green·Canary의 단계별 그림과 배포 중 FE 버전이 섞일 때의 청크 404·Cache-Control 전략이 있습니다. 10주차는 레지스트리·이미지 태그, Kustomize 환경별 overlay(k8s/labs/kustomize), CI → Git → Argo CD 흐름을 다룹니다.
 

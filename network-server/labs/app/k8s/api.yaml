@@ -1,0 +1,98 @@
+# 12주차: 주문 API + 워커 + 마이그레이션 Job
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: migrate-001
+  namespace: orders
+spec:
+  backoffLimit: 3
+  template:
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: migrate
+          image: ns-orders:v1
+          imagePullPolicy: IfNotPresent
+          command: ["node", "--experimental-strip-types", "--no-warnings", "src/migrate.ts"]
+          env:
+            - name: DATABASE_URL
+              valueFrom: {secretKeyRef: {name: db, key: DATABASE_URL}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: api
+  namespace: orders
+spec:
+  replicas: 2
+  strategy:
+    rollingUpdate: {maxSurge: 1, maxUnavailable: 0}
+  selector:
+    matchLabels: {app: api}
+  template:
+    metadata:
+      labels: {app: api}
+    spec:
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: api
+          image: ns-orders:v1
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 3000
+          env:
+            - name: DATABASE_URL
+              valueFrom: {secretKeyRef: {name: db, key: DATABASE_URL}}
+            - name: REDIS_URL
+              value: redis://redis:6379
+            - name: SHUTDOWN_DELAY_MS
+              value: "5000"
+            - name: DB_POOL_MAX
+              value: "5"
+          readinessProbe:
+            httpGet: {path: /readyz, port: 3000}
+            periodSeconds: 3
+            failureThreshold: 2
+          livenessProbe:
+            httpGet: {path: /healthz, port: 3000}   # DB 상태를 보지 않습니다 (DB 장애로 전부 재시작되지 않게)
+            periodSeconds: 10
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+            limits: {cpu: 500m, memory: 256Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: api
+  namespace: orders
+spec:
+  selector: {app: api}
+  ports:
+    - name: http
+      port: 80
+      targetPort: 3000
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: worker
+  namespace: orders
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: worker}
+  template:
+    metadata:
+      labels: {app: worker}
+    spec:
+      containers:
+        - name: worker
+          image: ns-orders:v1
+          imagePullPolicy: IfNotPresent
+          command: ["node", "--experimental-strip-types", "--no-warnings", "src/worker.ts"]
+          env:
+            - name: REDIS_URL
+              value: redis://redis:6379
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {cpu: 250m, memory: 128Mi}

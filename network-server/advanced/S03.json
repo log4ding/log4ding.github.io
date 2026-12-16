@@ -1,0 +1,204 @@
+{
+  "id": "S03",
+  "short": "Next.js 캐시와 배포",
+  "title": "여러 Pod에서 Next.js 운영하기",
+  "description": "Next.js의 캐시 계층과 무효화, 여러 인스턴스에서의 캐시 일관성, standalone 컨테이너와 K8s 배포 체크리스트를 다룹니다.",
+  "type": "심화 · 실습",
+  "part": "심화",
+  "sources": [
+    [
+      "Next.js · Caching",
+      "https://nextjs.org/docs/app/guides/caching"
+    ],
+    [
+      "Next.js · Self-Hosting",
+      "https://nextjs.org/docs/app/guides/self-hosting"
+    ],
+    [
+      "Next.js · output: standalone",
+      "https://nextjs.org/docs/app/api-reference/config/next-config-js/output"
+    ],
+    [
+      "Next.js · Version skew",
+      "https://nextjs.org/docs/app/guides/self-hosting#version-skew"
+    ]
+  ],
+  "slides": [
+    {
+      "title": "Next.js의 캐시 계층",
+      "lead": "브라우저부터 서버까지 여러 겹이 있고, 각자 무효화 방법이 다릅니다.",
+      "table": {
+        "headers": [
+          "계층",
+          "어디에",
+          "무엇을",
+          "무효화"
+        ],
+        "rows": [
+          [
+            "클라이언트 라우터 캐시",
+            "브라우저 메모리",
+            "방문한 경로의 RSC 결과",
+            "router.refresh(), 시간 경과"
+          ],
+          [
+            "전체 경로 캐시 (정적 렌더링)",
+            "서버 디스크·메모리",
+            "빌드·재검증 시 만든 HTML·RSC",
+            "revalidatePath, 재배포"
+          ],
+          [
+            "데이터 캐시",
+            "서버 (기본은 파일 시스템)",
+            "fetch·캐시 함수 결과",
+            "revalidateTag, revalidate 시간"
+          ],
+          [
+            "요청 메모이제이션",
+            "요청 하나 동안",
+            "같은 fetch 중복 제거",
+            "요청이 끝나면 사라짐"
+          ],
+          [
+            "CDN / 리버스 프록시",
+            "앞단",
+            "Cache-Control에 따른 응답",
+            "purge, max-age"
+          ]
+        ]
+      },
+      "notes": [
+        "기본값은 버전마다 크게 바뀌었습니다. 14에서는 fetch가 기본으로 캐시되었고, 15부터는 기본으로 캐시되지 않으며, 16에서는 ‘use cache’ 지시어와 Cache Components 방식이 도입되었습니다. 팀이 쓰는 버전의 문서를 기준으로 판단하세요.",
+        "실습 앱의 첫 화면은 dynamic = 'force-dynamic'과 cache: 'no-store'로 캐시하지 않습니다. 재고처럼 자주 바뀌는 값이기 때문입니다."
+      ]
+    },
+    {
+      "title": "Pod가 여러 개면 캐시도 여러 개",
+      "lead": "Next.js 데이터 캐시의 기본 저장소는 각 인스턴스의 파일 시스템입니다. Pod마다 따로입니다.",
+      "flow": [
+        "관리자: 가격 수정",
+        "Pod A에서 revalidateTag",
+        "Pod A 캐시만 비워짐",
+        "Pod B는 옛 가격 유지",
+        "새로고침마다 가격이 바뀌어 보임"
+      ],
+      "notes": [
+        "11주차의 ‘앱 메모리 캐시’ 문제와 같습니다. 해결책도 같습니다: 공유 저장소(Redis 등)를 쓰는 cacheHandler를 설정하거나, 캐시 대상을 줄이고 짧은 TTL을 쓰거나, 무효화를 모든 인스턴스에 전파합니다.",
+        "Vercel 같은 플랫폼은 이 공유 캐시를 플랫폼이 제공합니다. 직접 K8s에 올릴 때 가장 많이 놓치는 부분입니다.",
+        "빌드마다 생성되는 정적 결과와 서버 액션 ID도 인스턴스 간에 같아야 합니다. 그래서 모든 Pod가 같은 빌드 결과(같은 이미지)를 써야 합니다."
+      ]
+    },
+    {
+      "title": "배포 중 버전이 섞이는 문제",
+      "lead": "롤링 업데이트 중에는 구버전 HTML을 받은 브라우저가 신버전 서버에 요청할 수 있습니다.",
+      "table": {
+        "headers": [
+          "증상",
+          "원인",
+          "대응"
+        ],
+        "rows": [
+          [
+            "JS 청크 404",
+            "구 HTML이 참조하는 파일이 신버전 Pod에 없음",
+            "정적 파일을 CDN·버킷에 버전별로 보관"
+          ],
+          [
+            "Server Action 실패",
+            "액션 ID가 빌드마다 다름",
+            "배포 중 오류를 처리하고 새로고침 유도, 서버 액션 암호화 키 고정"
+          ],
+          [
+            "RSC 요청 오류",
+            "구버전 라우터가 신버전 서버에 이동 요청",
+            "deploymentId 설정으로 감지 후 전체 새로고침"
+          ]
+        ]
+      },
+      "notes": [
+        "K8s 과정 9주차의 FE 버전 스큐와 같은 문제입니다. Next.js는 deploymentId 설정과 NEXT_SERVER_ACTIONS_ENCRYPTION_KEY 같은 옵션으로 일부를 완화합니다. 정확한 설정 이름은 사용하는 버전의 Self-Hosting 문서를 확인합니다.",
+        "6주차의 ‘추가 → 전환 → 삭제’ API 변경 순서도 BFF와 내부 API 사이에 똑같이 적용됩니다."
+      ]
+    },
+    {
+      "title": "standalone: 필요한 파일만 담은 이미지",
+      "lead": "output: 'standalone'은 실행에 필요한 node_modules 일부와 server.js만 .next/standalone에 모읍니다.",
+      "code": "# nextjs/Dockerfile (요약)\nFROM node:22-alpine AS deps\nRUN npm ci\nFROM node:22-alpine AS build\nRUN npm run build                                   # next.config.ts: output: 'standalone'\nFROM node:22-alpine AS run\nENV NODE_ENV=production HOSTNAME=0.0.0.0 PORT=3001  # 1주차: 0.0.0.0 바인딩\nCOPY --from=build /app/.next/standalone ./\nCOPY --from=build /app/.next/static ./.next/static  # 정적 파일은 따로 복사해야 함\nUSER node\nCMD [\"node\", \"server.js\"]",
+      "file": "nextjs/Dockerfile",
+      "notes": [
+        "제작 환경에서 이 Dockerfile로 만든 이미지는 약 229MB였습니다. node_modules 전체를 담는 방식보다 훨씬 작고, 개발 의존성이 들어가지 않습니다.",
+        "public/ 폴더가 있다면 그것도 따로 복사합니다. .next/static이나 public을 빠뜨리면 페이지는 뜨는데 CSS·이미지가 404가 됩니다.",
+        "HOSTNAME=0.0.0.0을 빠뜨리면 컨테이너 안의 127.0.0.1에만 바인딩되어 Service로 접속할 수 없습니다. 1주차에서 본 바로 그 문제입니다."
+      ]
+    },
+    {
+      "title": "실습: Next.js 이미지 빌드와 실행",
+      "lead": "이미지를 만들고 컨테이너로 실행해, 컨테이너 안에서 내 컴퓨터의 주문 API를 호출합니다.",
+      "kind": "LAB",
+      "code": "cd labs/nextjs\ndocker build -t ns-next:v1 .\ndocker image ls ns-next:v1\n\ndocker run --rm -p 3001:3001 \\\n  -e ORDERS_API_URL=http://host.docker.internal:3000 ns-next:v1\n\ncurl -s localhost:3001/api/health\n# 브라우저에서 http://localhost:3001",
+      "file": "nextjs/next.config.ts",
+      "notes": [
+        "ORDERS_API_URL을 localhost:3000으로 두면 컨테이너 자신의 3000을 찾으므로 실패합니다. 같은 원리로 K8s에서는 http://api.orders.svc.cluster.local처럼 Service 이름을 씁니다(3주차 DNS).",
+        "이미지 하나를 여러 환경에서 쓰려면 이 값처럼 런타임 환경 변수로 받아야 합니다. NEXT_PUBLIC_ 값은 빌드할 때 고정되므로 환경마다 이미지를 다시 빌드해야 합니다."
+      ],
+      "expected": "/api/health → {\"ok\":true}, 브라우저에서 상품 목록.",
+      "trouble": "빌드가 메모리 부족으로 실패하면 Docker Desktop 메모리를 4GB 이상으로 늘립니다. Linux에서 host.docker.internal이 안 되면 --add-host=host.docker.internal:host-gateway를 추가합니다."
+    },
+    {
+      "title": "Next.js를 K8s에 올릴 때 체크리스트",
+      "lead": "PART 1~3과 K8s 과정의 내용을 Next.js에 대입해 봅니다.",
+      "table": {
+        "headers": [
+          "항목",
+          "확인할 것"
+        ],
+        "rows": [
+          [
+            "바인딩",
+            "HOSTNAME=0.0.0.0, containerPort와 PORT 일치"
+          ],
+          [
+            "Probe",
+            "liveness는 /api/health처럼 가벼운 경로, readiness는 필요하면 내부 API 확인"
+          ],
+          [
+            "종료",
+            "SIGTERM 처리와 terminationGracePeriodSeconds, preStop 지연"
+          ],
+          [
+            "캐시",
+            "여러 Pod에서 데이터 캐시 공유 또는 비활성, 무효화 전파"
+          ],
+          [
+            "정적 파일",
+            ".next/static·public 포함, 가능하면 CDN에서 제공"
+          ],
+          [
+            "버전 스큐",
+            "deploymentId, 서버 액션 암호화 키를 모든 Pod에 동일하게"
+          ],
+          [
+            "자원",
+            "memory limit 여유 (SSR은 메모리를 많이 씀), 이미지 최적화는 CPU 사용"
+          ],
+          [
+            "관측",
+            "요청 로그·응답 시간, 내부 API 호출 타임아웃·오류율"
+          ]
+        ]
+      },
+      "file": "nextjs/app/api/health/route.ts",
+      "notes": [
+        "Next.js의 next/image 최적화는 요청 시점에 이미지를 변환하므로 CPU를 많이 씁니다. 트래픽이 많다면 이미지 CDN을 쓰거나 별도로 분리하는 것을 고려합니다.",
+        "Next.js 서버가 주문 API를 호출하는 구간도 2주차의 keep-alive·타임아웃 규칙이 적용됩니다. 내부 API 앞에 프록시가 있다면 idle timeout을 서로 맞춥니다."
+      ]
+    },
+    {
+      "title": "Next.js 앱을 Pod 3개로 배포했더니, 관리자가 상품 가격을 바꾼 뒤 새로고침할 때마다 옛 가격과 새 가격이 번갈아 보입니다. 원인과 해결책은?",
+      "lead": "먼저 자신의 말로 답하고, 해설을 열어 비교해 보세요.",
+      "kind": "CHECK YOUR UNDERSTANDING",
+      "answer": "데이터 캐시나 전체 경로 캐시가 각 Pod의 로컬 파일 시스템에 따로 저장되어, revalidate가 요청을 받은 Pod 하나에만 적용됐기 때문입니다. 공유 저장소를 쓰는 cacheHandler를 설정하거나, 해당 데이터는 캐시하지 않거나 짧은 TTL을 쓰거나, 무효화를 모든 Pod에 전파하는 구성이 필요합니다.",
+      "notes": []
+    }
+  ]
+}

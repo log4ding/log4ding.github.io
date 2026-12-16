@@ -1,0 +1,21 @@
+{
+  "name": "ns-next-bff",
+  "private": true,
+  "description": "심화 S02·S03: Next.js를 BFF로 쓰고 standalone으로 컨테이너에 올리는 예제",
+  "scripts": {
+    "dev": "next dev -H 0.0.0.0 -p 3001",
+    "build": "next build",
+    "start": "next start -H 0.0.0.0 -p 3001"
+  },
+  "dependencies": {
+    "next": "16.4.6",
+    "react": "19.2.9",
+    "react-dom": "19.2.9",
+    "server-only": "0.0.1"
+  },
+  "devDependencies": {
+    "@types/node": "22.10.2",
+    "@types/react": "19.2.2",
+    "typescript": "5.8.3"
+  }
+}

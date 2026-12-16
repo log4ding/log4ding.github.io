@@ -1,0 +1,162 @@
+{
+  "id": "05",
+  "short": "서버 프로그래밍 첫걸음",
+  "title": "오래 살아 있는 프로그램",
+  "description": "Node.js 실행 모델과 요청 처리 흐름, 설정·로그를 실습 앱 코드로 읽습니다.",
+  "type": "개념 + 코드 읽기",
+  "part": "PART 2 · 서버 기본기",
+  "sources": [
+    [
+      "Node.js 이벤트 루프",
+      "https://nodejs.org/en/learn/asynchronous-work/event-loop-timers-and-nexttick"
+    ],
+    [
+      "Node.js 이벤트 루프를 막지 않기",
+      "https://nodejs.org/en/learn/asynchronous-work/dont-block-the-event-loop"
+    ],
+    [
+      "The Twelve-Factor App · Config",
+      "https://12factor.net/config"
+    ],
+    [
+      "Node.js TypeScript 실행",
+      "https://nodejs.org/api/typescript.html"
+    ]
+  ],
+  "slides": [
+    {
+      "title": "FE 개발자가 서버에서 새로 신경 쓸 네 가지",
+      "lead": "브라우저 탭은 한 사람이 잠깐 쓰고 닫습니다. 서버 프로세스는 여러 사람이 몇 주 동안 함께 씁니다.",
+      "cards": [
+        [
+          "오래 산다",
+          "작은 메모리 누수도 며칠이면 쌓입니다. 재시작 없이 계속 돌아가는 것이 기본입니다."
+        ],
+        [
+          "모두가 공유한다",
+          "모듈 최상단 변수는 모든 사용자 요청이 함께 씁니다. 사용자별 상태를 거기 두면 섞입니다."
+        ],
+        [
+          "입력을 믿지 않는다",
+          "브라우저 검증은 편의 기능일 뿐, 요청은 curl로 아무 값이나 보낼 수 있습니다."
+        ],
+        [
+          "실패가 기본이다",
+          "DB·네트워크·외부 API는 언젠가 느려지거나 끊깁니다. 타임아웃·재시도·오류 응답을 설계합니다."
+        ]
+      ],
+      "notes": [
+        "PART 2부터는 labs/app의 주문 API를 계속 사용합니다. 상품 조회, 회원가입·로그인, 주문(재고 차감)이 있는 작은 쇼핑 API입니다. 처음부터 만들기보다 완성된 코드를 읽고, 주차마다 일부를 바꾸거나 일부러 망가뜨려 봅니다.",
+        "언어는 TypeScript입니다. Node.js 22.6 이상의 타입 제거(--experimental-strip-types) 기능으로 별도 빌드 없이 .ts를 바로 실행합니다. 그래서 enum·namespace처럼 런타임 코드가 생기는 문법은 쓰지 않습니다."
+      ]
+    },
+    {
+      "title": "Node.js는 한 줄로 서서 빠르게 처리합니다",
+      "lead": "JS 코드는 한 스레드(이벤트 루프)에서 실행됩니다. 기다리는 일(I/O)은 맡겨 두고 다음 요청으로 넘어갑니다.",
+      "table": {
+        "headers": [
+          "",
+          "요청마다 스레드 (예: 전통적인 Java 서버)",
+          "이벤트 루프 (Node.js)"
+        ],
+        "rows": [
+          [
+            "동시 처리 방식",
+            "요청마다 스레드 하나",
+            "한 스레드가 여러 요청을 번갈아"
+          ],
+          [
+            "DB 응답 기다리는 동안",
+            "그 스레드는 대기",
+            "다른 요청 처리"
+          ],
+          [
+            "무거운 계산",
+            "그 요청만 느려짐",
+            "모든 요청이 멈춤"
+          ],
+          [
+            "주의할 점",
+            "스레드 수·메모리",
+            "동기 CPU 작업으로 루프를 막지 않기"
+          ]
+        ]
+      },
+      "notes": [
+        "fetch, DB 쿼리, 파일 읽기처럼 기다리는 작업은 await하는 동안 이벤트 루프가 다른 요청을 처리합니다. 반대로 큰 JSON 파싱, 동기 암호화, 무한 루프처럼 CPU를 계속 쓰는 코드는 그동안 서버 전체를 멈춥니다. 13주차에 k6로 이 차이를 숫자로 확인합니다.",
+        "일부 작업(파일 시스템, dns.lookup, crypto의 scrypt·pbkdf2 등)은 libuv의 스레드 풀(기본 4개)에서 실행됩니다. 로그인(비밀번호 해시)이 몰리면 이 풀이 병목이 될 수 있습니다(심화 S01)."
+      ]
+    },
+    {
+      "title": "실습: 주문 API 띄우기",
+      "lead": "PostgreSQL과 Redis를 Docker로 띄우고, 마이그레이션을 적용한 뒤 서버를 실행합니다.",
+      "kind": "LAB",
+      "code": "# network-server/labs/app 폴더에서\nnpm install\ndocker compose up -d        # PostgreSQL 17 + Redis 7\nnpm run migrate             # 테이블 생성 + 상품 50개\nnpm start                   # http://localhost:3000\n\n# 다른 터미널에서\ncurl -s localhost:3000/healthz\ncurl -s localhost:3000/readyz\ncurl -s 'localhost:3000/products?limit=3'",
+      "file": "app/README.md",
+      "notes": [
+        "서버 터미널에 한 줄짜리 JSON 로그가 찍힙니다. listening 로그의 host가 0.0.0.0인 것을 확인하세요(1주차).",
+        "/healthz는 ‘프로세스가 살아 있다’, /readyz는 ‘DB까지 연결되어 요청을 받을 준비가 됐다’를 뜻합니다. 12주차에 K8s Probe와 연결합니다.",
+        "5432(PostgreSQL)나 6379(Redis), 3000이 이미 사용 중이면 compose.yaml의 왼쪽 포트와 .env.example을 참고해 DATABASE_URL·REDIS_URL·PORT 환경 변수를 맞춥니다."
+      ],
+      "expected": "healthz → {\"ok\":true}, readyz → {\"ok\":true,\"redis\":true}, products → items 3개와 nextCursor.",
+      "trouble": "npm start에서 ‘--experimental-strip-types’ 관련 오류가 나면 node -v가 22.6 이상인지 확인합니다. readyz가 500이면 docker compose ps로 db가 healthy인지, npm run migrate를 실행했는지 봅니다."
+    },
+    {
+      "title": "요청 하나가 처리되는 흐름",
+      "lead": "src/server.ts의 요청 처리 함수를 위에서 아래로 따라가 봅니다.",
+      "flow": [
+        "요청 도착",
+        "requestId 부여",
+        "router.match (경로·메서드)",
+        "handler 실행 (검증 → DB)",
+        "JSON 응답 / 에러 변환",
+        "finish: 로그·메트릭 기록"
+      ],
+      "file": "app/src/server.ts",
+      "notes": [
+        "에러 처리 위치를 보세요. 핸들러가 HttpError를 던지면 그 상태 코드와 code로 응답하고, 그 밖의 예외는 500과 함께 requestId만 돌려줍니다. 내부 오류 내용(스택, SQL)은 로그에만 남기고 응답에는 넣지 않습니다.",
+        "res.on('finish')는 응답이 다 나간 뒤 실행됩니다. 여기서 처리 시간과 상태 코드를 로그·메트릭에 기록합니다. 12주차 /metrics의 재료입니다.",
+        "Express·Fastify·NestJS·Hono 같은 프레임워크는 이 흐름(라우팅, 본문 파싱, 에러 처리, 미들웨어)을 대신 제공합니다. 실습 앱은 프레임워크가 해 주는 일을 눈으로 보기 위해 node:http로 직접 작게 만들었습니다."
+      ]
+    },
+    {
+      "title": "라우터와 미들웨어를 직접 읽기",
+      "lead": "src/http.ts의 Router는 ‘경로 패턴 → 정규식’으로 바꿔 두고, 요청이 오면 순서대로 맞춰 봅니다.",
+      "code": "r.add('GET', '/products/:id', async ctx => { ... })\n//  '/products/:id'  →  /^\\/products\\/([^/]+)$/   keys = ['id']\n//  GET /products/7  →  ctx.params = { id: '7' }\n\n// 경로는 맞는데 메서드가 다르면 405, 경로가 없으면 404\nconst m = router.match(req.method, url.pathname);\nif (m === 'method') throw new HttpError(405, ...);\nif (!m) throw new HttpError(404, ...);",
+      "file": "app/src/http.ts",
+      "notes": [
+        "미들웨어는 ‘모든 요청 앞뒤에 공통으로 하는 일’입니다. 이 앱에서는 server.ts의 requestId 부여, finish 로그가 그 역할을 합니다. 인증은 핸들러 안에서 authenticate()를 호출하는 방식으로 명시적으로 넣었습니다(9주차).",
+        "Next.js의 app/api/**/route.ts도 같은 구조입니다. 파일 경로가 라우트 패턴이 되고, export한 GET·POST 함수가 핸들러입니다(심화 S02)."
+      ]
+    },
+    {
+      "title": "설정은 코드 밖에서, 시작할 때 검증",
+      "lead": "DB 주소·포트·비밀값은 환경 변수로 받습니다. 잘못된 값이면 요청을 받기 전에 바로 실패합니다.",
+      "code": "// src/config.ts\nconst orderMode = required('ORDER_MODE', 'safe');\nif (orderMode !== 'safe' && orderMode !== 'naive')\n  throw new Error('ORDER_MODE는 safe 또는 naive');\n\n// 실행할 때 바꾸기\nPORT=3100 ORDER_MODE=naive npm start",
+      "file": "app/src/config.ts",
+      "notes": [
+        "같은 코드(이미지)를 개발·스테이징·운영에 그대로 쓰고 설정만 바꾸는 것이 원칙입니다. K8s에서는 ConfigMap·Secret이 이 환경 변수를 넣어 줍니다(K8s 과정 4주차).",
+        "FE의 import.meta.env·NEXT_PUBLIC_ 값은 빌드할 때 번들에 박힙니다. 서버의 process.env는 실행할 때 읽습니다. 그래서 서버 설정은 재빌드 없이 바꿀 수 있고, 반대로 비밀값을 NEXT_PUBLIC_로 만들면 브라우저에 그대로 노출됩니다.",
+        "시작 시 검증(fail fast)은 ‘잘못된 설정으로 떠서 일부 요청만 이상하게 실패하는’ 상황을 막습니다. 운영에서는 이것이 훨씬 찾기 어렵습니다."
+      ]
+    },
+    {
+      "title": "로그는 사람이 아니라 기계가 읽습니다",
+      "lead": "한 줄에 JSON 하나. 로그 수집기가 필드로 검색·집계할 수 있게 남깁니다.",
+      "code": "{\"time\":\"…\",\"level\":\"info\",\"event\":\"request\",\"requestId\":\"8f1c…\",\n \"method\":\"POST\",\"path\":\"/orders\",\"route\":\"/orders\",\"status\":409,\"ms\":12}\n\n# 요청 ID를 직접 지정해 보내고 로그에서 찾기\ncurl -s -H 'X-Request-Id: my-test-001' localhost:3000/products/999\n# 서버 터미널에서 my-test-001이 들어간 줄 확인",
+      "file": "app/src/log.ts",
+      "notes": [
+        "requestId는 오류 응답 본문과 X-Request-Id 응답 헤더에도 들어갑니다. 사용자가 ‘오류가 났어요’라고 하면 이 값 하나로 서버 로그를 찾을 수 있습니다. 프록시가 이미 X-Request-Id를 붙였다면 그 값을 이어 씁니다.",
+        "로그에 비밀번호, 세션 ID, 토큰, 카드 번호를 남기지 않습니다. 요청 본문 전체를 그대로 찍는 습관이 가장 흔한 유출 경로입니다.",
+        "path(/products/7)와 route(/products/:id)를 둘 다 남긴 이유: path는 개별 요청 추적용, route는 집계용입니다. 메트릭 라벨에 path를 쓰면 상품 수만큼 시계열이 생겨 모니터링 시스템이 버거워집니다."
+      ]
+    },
+    {
+      "title": "모듈 맨 위에 let visitCount = 0을 두고 GET /me에서 visitCount++를 하면 ‘사용자별 방문 수’가 될까요?",
+      "lead": "먼저 자신의 말로 답하고, 해설을 열어 비교해 보세요.",
+      "kind": "CHECK YOUR UNDERSTANDING",
+      "answer": "되지 않습니다. 모듈 변수는 모든 사용자의 요청이 함께 쓰므로 전체 방문 수가 되고, 서버를 재시작하면 0으로 돌아가며, Pod가 여러 개면 Pod마다 다른 값이 됩니다. 사용자별·영속적인 값은 DB나 Redis처럼 프로세스 밖 저장소에 사용자 ID를 키로 저장해야 합니다.",
+      "notes": []
+    }
+  ]
+}

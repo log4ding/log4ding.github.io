@@ -1,0 +1,250 @@
+{
+  "id": "12",
+  "short": "관측성과 배포",
+  "title": "운영 중인 서버를 들여다보는 법",
+  "description": "로그·메트릭·트레이스, RED와 SLO, 헬스 체크와 우아한 종료, 실습 앱을 K8s 매니페스트로 배포하는 흐름을 봅니다.",
+  "type": "개념 + 실습",
+  "part": "PART 3 · 운영과 확장",
+  "sources": [
+    [
+      "Google SRE Book · Monitoring",
+      "https://sre.google/sre-book/monitoring-distributed-systems/"
+    ],
+    [
+      "Google SRE Workbook · Implementing SLOs",
+      "https://sre.google/workbook/implementing-slos/"
+    ],
+    [
+      "Prometheus · Histograms",
+      "https://prometheus.io/docs/practices/histograms/"
+    ],
+    [
+      "OpenTelemetry 문서",
+      "https://opentelemetry.io/docs/"
+    ],
+    [
+      "Kubernetes · Pod 종료",
+      "https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/#pod-termination"
+    ]
+  ],
+  "slides": [
+    {
+      "title": "관측성의 세 가지 재료",
+      "lead": "‘지금 괜찮은가?’는 메트릭, ‘무슨 일이 있었나?’는 로그, ‘어디서 느렸나?’는 트레이스가 답합니다.",
+      "table": {
+        "headers": [
+          "",
+          "메트릭",
+          "로그",
+          "트레이스"
+        ],
+        "rows": [
+          [
+            "모양",
+            "시간별 숫자 (카운터, 분포)",
+            "사건 한 줄 (JSON)",
+            "요청 하나의 구간별 시간"
+          ],
+          [
+            "잘하는 일",
+            "추세, 알림, 대시보드",
+            "특정 요청의 상세",
+            "서비스 여러 개를 거친 지연 분석"
+          ],
+          [
+            "비용",
+            "낮음 (집계)",
+            "높음 (양이 많음)",
+            "중간 (보통 샘플링)"
+          ],
+          [
+            "실습 앱",
+            "/metrics",
+            "JSON 로그 + requestId",
+            "(개념만) OpenTelemetry"
+          ]
+        ]
+      },
+      "notes": [
+        "FE의 Web Vitals 대시보드(메트릭), Sentry 오류 상세(로그), 성능 탭의 워터폴(트레이스)과 비슷하게 생각하면 됩니다.",
+        "requestId를 로그에 남긴 것(5주차)은 가장 단순한 트레이싱입니다. OpenTelemetry는 이 ID를 서비스 사이에 traceparent 헤더로 전달하고, 구간(span)마다 시간을 기록합니다."
+      ]
+    },
+    {
+      "title": "RED: API 서버에서 먼저 볼 세 숫자",
+      "lead": "Rate(초당 요청 수), Errors(오류 비율), Duration(응답 시간 분포). 라우트별로 봅니다.",
+      "code": "curl -s localhost:3000/metrics | grep -E 'http_requests_total|duration_seconds_(bucket|count)' | grep 'products/:id' | head\n\n# http_requests_total{method=\"GET\",route=\"/products/:id\",status=\"200\"} 120          ← Rate·Errors\n# http_request_duration_seconds_bucket{...,le=\"0.05\"} 118                          ← Duration\n# http_request_duration_seconds_bucket{...,le=\"0.1\"}  120",
+      "file": "app/src/metrics.ts",
+      "notes": [
+        "버킷(le=\"0.05\")은 ‘50ms 이하로 끝난 요청 수’입니다. 이 누적 분포로 p95·p99를 계산합니다. Prometheus가 주기적으로 /metrics를 가져가(scrape) 저장하고, Grafana가 그래프로 그립니다.",
+        "메트릭 이름 옆의 라벨에 route 패턴을 쓰고 실제 경로(/products/7)를 쓰지 않았습니다. 라벨 값 종류가 늘어나는 만큼 저장할 시계열이 늘기 때문입니다(5주차).",
+        "자원 쪽은 USE(Utilization, Saturation, Errors)로 봅니다. 실습 앱의 db_pool_waiting이 대표적인 포화(Saturation) 지표입니다."
+      ]
+    },
+    {
+      "title": "평균이 아니라 백분위수로",
+      "lead": "평균 응답 시간은 느린 사용자를 숨깁니다.",
+      "table": {
+        "headers": [
+          "지표",
+          "뜻",
+          "예: 100건 중 95건 20ms, 5건 2초"
+        ],
+        "rows": [
+          [
+            "평균",
+            "전체 합 ÷ 개수",
+            "약 119ms → ‘괜찮아 보임’"
+          ],
+          [
+            "p50 (중앙값)",
+            "절반이 이보다 빠름",
+            "20ms"
+          ],
+          [
+            "p95",
+            "95%가 이보다 빠름",
+            "20ms 근처 → 경계"
+          ],
+          [
+            "p99",
+            "99%가 이보다 빠름",
+            "2초 → 100명 중 1명은 2초"
+          ]
+        ]
+      },
+      "notes": [
+        "페이지 하나가 API를 10번 호출하면, 그중 하나라도 p99에 걸릴 확률이 약 10%입니다. 화면 하나의 체감 속도는 API의 꼬리 지연(tail latency)이 결정합니다.",
+        "LCP·INP에서 p75를 보던 것처럼, 서버는 보통 p95·p99를 봅니다. 13주차 k6 결과도 같은 방식으로 읽습니다."
+      ]
+    },
+    {
+      "title": "SLO: ‘충분히 좋다’를 숫자로 약속하기",
+      "lead": "SLI(측정 지표) → SLO(목표) → 에러 버짓(허용 실패량) 순서로 정합니다.",
+      "table": {
+        "headers": [
+          "단계",
+          "예 (주문 API)"
+        ],
+        "rows": [
+          [
+            "SLI",
+            "POST /orders 중 500 미만으로 500ms 안에 끝난 요청 비율"
+          ],
+          [
+            "SLO",
+            "30일 동안 99.5% 이상"
+          ],
+          [
+            "에러 버짓",
+            "0.5% = 100만 건 중 5,000건까지 실패·지연 허용"
+          ],
+          [
+            "버짓을 다 쓰면",
+            "새 기능 배포를 멈추고 안정화 작업 우선"
+          ]
+        ]
+      },
+      "notes": [
+        "100%를 목표로 하면 아무것도 바꿀 수 없습니다. 에러 버짓은 ‘이만큼은 실패해도 된다’는 합의라서, 배포 속도와 안정성 사이의 논쟁을 숫자로 바꿔 줍니다.",
+        "알림도 SLO 기준으로 겁니다. ‘CPU 80%’보다 ‘이 속도면 3일 안에 에러 버짓이 바닥난다’가 사용자 영향과 더 직접적으로 연결됩니다.",
+        "13주차 k6 thresholds(p95<500 등)는 이 SLO를 테스트 통과 조건으로 옮긴 것입니다."
+      ]
+    },
+    {
+      "title": "헬스 체크 두 종류: 살아 있나, 받을 준비가 됐나",
+      "lead": "/healthz는 프로세스만, /readyz는 의존성(DB·Redis)까지 확인합니다. K8s Probe에 연결합니다.",
+      "code": "# k8s/api.yaml\nreadinessProbe:                # 실패하면 Service 대상에서 빠짐 (트래픽 안 받음)\n  httpGet: {path: /readyz, port: 3000}\n  periodSeconds: 5\nlivenessProbe:                 # 실패하면 컨테이너 재시작\n  httpGet: {path: /healthz, port: 3000}\n  periodSeconds: 10\n  failureThreshold: 3",
+      "file": "app/k8s/api.yaml",
+      "notes": [
+        "livenessProbe에 DB 확인을 넣으면, DB가 잠깐 느려졌을 때 모든 Pod가 동시에 재시작되어 장애를 키웁니다. 재시작으로 고칠 수 있는 문제(프로세스 멈춤)만 liveness로 봅니다. K8s 과정 심화 A01과 같은 내용입니다.",
+        "readyz는 종료 중(draining)일 때도 503을 돌려줍니다. 다음 장의 우아한 종료와 연결됩니다."
+      ]
+    },
+    {
+      "title": "우아한 종료: 배포 중에도 요청을 잃지 않기",
+      "lead": "SIGTERM을 받으면 새 요청을 그만 받고, 처리 중인 요청을 끝낸 뒤 연결을 정리하고 종료합니다.",
+      "flow": [
+        "SIGTERM",
+        "readyz 503 (draining)",
+        "SHUTDOWN_DELAY_MS 대기",
+        "server.close: 새 연결 거부",
+        "진행 중 요청 완료",
+        "DB·Redis 연결 종료 → exit"
+      ],
+      "code": "// src/server.ts\nasync function shutdown(signal) {\n  draining = true;                                       // readyz가 503을 반환\n  await new Promise(r => setTimeout(r, delay));          // 엔드포인트에서 빠질 시간\n  server.close(async () => { await pool.end(); await redis.quit(); process.exit(0); });\n  server.closeIdleConnections();                         // keep-alive로 놀고 있는 연결 정리\n  setTimeout(() => process.exit(1), 20_000).unref();     // 그래도 안 끝나면 강제 종료\n}",
+      "file": "app/src/server.ts",
+      "notes": [
+        "K8s는 Pod 종료와 ‘Service 대상에서 제거’를 동시에 시작합니다. 제거가 반영되기 전에 프로세스가 먼저 닫히면 그 사이 들어온 요청이 실패합니다. 그래서 잠깐 기다리는 지연(실습 배포는 5초)을 둡니다.",
+        "강제 종료 타이머(20초)는 terminationGracePeriodSeconds(기본 30초)보다 짧아야 합니다. 그래야 K8s가 SIGKILL로 죽이기 전에 앱이 스스로 정리 로그를 남깁니다.",
+        "워커도 SIGTERM을 받으면 새 작업을 꺼내지 않고, 처리 중인 작업을 마친 뒤 종료합니다(worker.ts의 running 플래그)."
+      ]
+    },
+    {
+      "title": "실습: 종료 중 요청이 어떻게 되는지 보기",
+      "lead": "느린 요청을 보내 놓고 서버에 종료 신호를 보냅니다.",
+      "kind": "LAB",
+      "code": "# 터미널 A\nDEBUG_ROUTES=true SHUTDOWN_DELAY_MS=3000 npm start\n\n# 터미널 B: 2초 걸리는 요청을 보내 둠\ncurl -s -w ' %{http_code}\\n' 'localhost:3000/debug/wait?ms=2000' &\n# 곧바로 종료 신호 (서버 PID에 SIGTERM)\nkill -TERM $(lsof -tiTCP:3000 -sTCP:LISTEN)\nsleep 1; curl -s -i localhost:3000/readyz | head -1     # 503: 종료 중\nwait",
+      "notes": [
+        "서버 로그 순서: shutdown_start(delayMs 3000) → (진행 중 요청 200 완료) → shutdown_done. 진행 중이던 요청은 실패하지 않습니다.",
+        "SHUTDOWN_DELAY_MS 동안 readyz는 503이지만 서버는 아직 요청을 처리합니다. 로드밸런서가 이 Pod를 빼는 동안 들어온 요청도 정상 처리하기 위해서입니다."
+      ],
+      "expected": "느린 요청은 200으로 끝나고, 종료 중 readyz는 503, 로그에 shutdown_done.",
+      "trouble": "lsof가 없으면 서버 터미널에서 Ctrl+C(SIGINT)를 눌러도 같은 종료 함수가 실행됩니다. Windows에서는 WSL을 권장합니다."
+    },
+    {
+      "title": "K8s로 배포하기: 지금까지 배운 것의 합",
+      "lead": "실습 앱의 k8s/ 폴더는 PART 1~3의 내용을 매니페스트로 옮긴 것입니다.",
+      "table": {
+        "headers": [
+          "매니페스트 설정",
+          "배운 주차"
+        ],
+        "rows": [
+          [
+            "Service → 컨테이너 3000, 앱은 0.0.0.0에 바인딩",
+            "1주차 (바인딩), K8s 과정"
+          ],
+          [
+            "DATABASE_URL·비밀번호를 Secret으로",
+            "5주차 (설정 분리)"
+          ],
+          [
+            "migrate Job을 API보다 먼저",
+            "7주차 (마이그레이션)"
+          ],
+          [
+            "DB_POOL_MAX=5 × replicas 2",
+            "8주차 (커넥션 풀)"
+          ],
+          [
+            "api와 worker Deployment 분리",
+            "11주차 (비동기)"
+          ],
+          [
+            "readiness /readyz, liveness /healthz, SHUTDOWN_DELAY_MS",
+            "12주차"
+          ],
+          [
+            "maxUnavailable: 0, resources requests·limits",
+            "K8s 과정 9주차·심화"
+          ]
+        ]
+      },
+      "code": "docker build -t ns-orders:v1 .\nminikube image load ns-orders:v1\nkubectl apply -f k8s/namespace.yaml\nkubectl apply -f k8s/postgres.yaml -f k8s/redis.yaml\nkubectl apply -f k8s/api.yaml\nkubectl -n orders get pods -w\nkubectl -n orders port-forward svc/api 3000:80",
+      "file": "app/k8s/api.yaml",
+      "notes": [
+        "이 매니페스트는 학습용입니다. 실습 PostgreSQL은 StatefulSet 하나로 띄웠지만, 운영에서는 백업·복제·업그레이드를 고려해 관리형 DB나 검증된 오퍼레이터를 쓰는 경우가 많습니다.",
+        "API 이미지(Dockerfile)는 node:22-alpine 위에 npm ci --omit=dev로 운영 의존성만 설치하고, root가 아닌 node 사용자로 실행합니다.",
+        "제작 환경에서는 Docker로 이미지 빌드와 컨테이너 실행까지 확인했고, 매니페스트는 문법 검증까지 했습니다. 클러스터에서 막히면 K8s 과정의 describe·logs·events 순서로 확인하세요."
+      ]
+    },
+    {
+      "title": "readinessProbe와 livenessProbe 둘 다 DB 연결을 확인하도록 /readyz로 설정했습니다. DB가 30초 동안 느려지면 무슨 일이 생길까요?",
+      "lead": "먼저 자신의 말로 답하고, 해설을 열어 비교해 보세요.",
+      "kind": "CHECK YOUR UNDERSTANDING",
+      "answer": "readiness 실패로 모든 Pod가 Service에서 빠지고, liveness 실패로 모든 Pod가 재시작됩니다. DB가 회복되어도 Pod들이 동시에 다시 뜨며 연결을 맺어 DB에 부담을 더 줍니다. 재시작으로 해결되지 않는 의존성 장애는 liveness에 넣지 않고, liveness는 프로세스 자체가 응답하는지만 확인해야 합니다.",
+      "notes": []
+    }
+  ]
+}

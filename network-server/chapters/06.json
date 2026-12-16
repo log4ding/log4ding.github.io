@@ -1,0 +1,255 @@
+{
+  "id": "06",
+  "short": "API 설계",
+  "title": "FE가 쓰기 좋은 API는 서버도 지키기 쉽다",
+  "description": "리소스·메서드·상태 코드·에러 형식·페이지네이션·멱등성을 실습 앱 API로 익힙니다.",
+  "type": "개념 + 실습",
+  "part": "PART 2 · 서버 기본기",
+  "sources": [
+    [
+      "MDN · HTTP 요청 메서드",
+      "https://developer.mozilla.org/ko/docs/Web/HTTP/Reference/Methods"
+    ],
+    [
+      "RFC 9457 Problem Details",
+      "https://www.rfc-editor.org/rfc/rfc9457"
+    ],
+    [
+      "IETF · Idempotency-Key 헤더 초안",
+      "https://datatracker.ietf.org/doc/draft-ietf-httpapi-idempotency-key-header/"
+    ],
+    [
+      "OpenAPI 명세",
+      "https://spec.openapis.org/oas/latest.html"
+    ]
+  ],
+  "slides": [
+    {
+      "title": "리소스(명사)와 메서드(동사)로 나누기",
+      "lead": "URL에는 ‘무엇’을, 메서드에는 ‘어떻게’를 담습니다. 실습 앱의 엔드포인트입니다.",
+      "table": {
+        "headers": [
+          "메서드 + 경로",
+          "의미",
+          "성공 응답"
+        ],
+        "rows": [
+          [
+            "GET /products?limit=&cursor=",
+            "상품 목록",
+            "200 + items, nextCursor"
+          ],
+          [
+            "GET /products/:id",
+            "상품 하나",
+            "200 / 404"
+          ],
+          [
+            "PATCH /products/:id",
+            "상품 일부 수정 (관리자)",
+            "200 / 403 / 404"
+          ],
+          [
+            "POST /orders",
+            "주문 생성 (재고 차감)",
+            "201 / 409 재고 부족"
+          ],
+          [
+            "GET /orders",
+            "내 주문 목록",
+            "200"
+          ],
+          [
+            "POST /signup · /login · /logout",
+            "계정·세션 (동작 성격이 강해 동사 경로)",
+            "201 / 200"
+          ]
+        ]
+      },
+      "notes": [
+        "‘주문 취소’처럼 상태를 바꾸는 동작은 PATCH /orders/:id {status:'cancelled'}로 표현하거나 POST /orders/:id/cancel처럼 동작 경로로 만들 수 있습니다. 팀 안에서 한 가지로 일관되게 정하는 것이 더 중요합니다.",
+        "FE 화면 단위(GET /main-page-data)로 API를 만들면 화면이 바뀔 때마다 서버를 고쳐야 합니다. 화면 조합이 필요하면 BFF 계층에서 합치는 방법이 있습니다(심화 S02)."
+      ]
+    },
+    {
+      "title": "메서드의 약속: 안전함과 멱등성",
+      "lead": "프록시·브라우저·라이브러리는 이 약속을 믿고 재시도·캐시를 결정합니다.",
+      "table": {
+        "headers": [
+          "메서드",
+          "안전 (상태를 안 바꿈)",
+          "멱등 (여러 번 = 한 번)",
+          "자동 재시도해도 되나"
+        ],
+        "rows": [
+          [
+            "GET / HEAD",
+            "예",
+            "예",
+            "예"
+          ],
+          [
+            "PUT (전체 교체)",
+            "아니요",
+            "예",
+            "대체로 예"
+          ],
+          [
+            "DELETE",
+            "아니요",
+            "예",
+            "대체로 예"
+          ],
+          [
+            "PATCH",
+            "아니요",
+            "보장 안 됨",
+            "설계에 따라"
+          ],
+          [
+            "POST",
+            "아니요",
+            "아니요",
+            "아니요 (멱등 키가 있으면 가능)"
+          ]
+        ]
+      },
+      "notes": [
+        "GET으로 상태를 바꾸면 안 되는 이유: 브라우저 프리페치, 크롤러, 프록시 재시도가 아무 생각 없이 GET을 다시 보냅니다. ‘GET /orders/1/cancel’ 링크가 미리보기만으로 주문을 취소할 수 있습니다.",
+        "DELETE를 두 번 보내면 두 번째는 404일 수 있지만, ‘결과 상태(없음)’는 같으므로 멱등입니다. 멱등은 응답이 같다는 뜻이 아니라 서버 상태가 같다는 뜻입니다."
+      ]
+    },
+    {
+      "title": "에러 응답은 한 가지 모양으로",
+      "lead": "FE가 if문 하나로 처리할 수 있게, 모든 오류를 같은 구조로 돌려줍니다.",
+      "code": "HTTP/1.1 409 Conflict\nContent-Type: application/json\nX-Request-Id: 5b0e…\n\n{\n  \"error\": {\n    \"code\": \"out_of_stock\",          ← FE가 분기에 쓰는 고정 문자열\n    \"message\": \"재고가 부족합니다\",     ← 사람이 읽는 설명 (바뀔 수 있음)\n    \"requestId\": \"5b0e…\"             ← 문의·로그 추적용\n  }\n}",
+      "notes": [
+        "FE는 message 문자열이 아니라 code로 분기해야 합니다. 문구는 번역·수정될 수 있지만 code는 API 계약입니다.",
+        "표준 형식으로 RFC 9457(application/problem+json: type, title, status, detail)이 있습니다. 실습 앱은 단순한 자체 형식을 쓰지만, 새 프로젝트라면 표준을 검토해 볼 만합니다.",
+        "500 응답에 스택 트레이스나 SQL 오류 문구를 넣으면 공격자에게 내부 구조를 알려 줍니다. 상세는 로그로, 응답에는 requestId만."
+      ]
+    },
+    {
+      "title": "입력 검증은 경계에서 한 번, 빠짐없이",
+      "lead": "요청 본문은 JSON 파싱 → 모양 확인 → 값 범위 확인 순서로 검사합니다.",
+      "code": "// src/app.ts\nconst b = obj(await ctx.body());                     // 객체가 아니면 400\nconst productId = int(b.productId, 'productId', 1, Number.MAX_SAFE_INTEGER);\nconst quantity  = int(b.quantity,  'quantity',  1, 100);   // 범위 밖이면 422\n\n// readJson: 64KB 넘으면 413, JSON이 아니면 400",
+      "file": "app/src/app.ts",
+      "notes": [
+        "타입스크립트 타입은 컴파일할 때만 존재합니다. 실행 중에 들어오는 JSON은 아무 모양이나 될 수 있으므로 런타임 검증이 필요합니다. 실무에서는 zod·valibot 같은 스키마 라이브러리로 타입과 검증을 한 번에 정의하는 경우가 많습니다.",
+        "본문 크기 제한도 검증입니다. 제한이 없으면 큰 요청 하나로 서버 메모리를 채울 수 있습니다.",
+        "quantity 최대값 100처럼 ‘업무 규칙상 말이 되는 범위’를 정해 두면, 버그나 악의적인 요청이 DB까지 가기 전에 걸러집니다."
+      ]
+    },
+    {
+      "title": "실습: 상태 코드와 에러 모양 확인",
+      "lead": "일부러 잘못된 요청을 보내 각각 어떤 코드와 본문이 오는지 기록합니다.",
+      "kind": "LAB",
+      "code": "# 계정 만들고 로그인 (쿠키를 jar 파일에 저장)\ncurl -s -X POST localhost:3000/signup -H 'Content-Type: application/json' -d '{\"email\":\"me@study.local\",\"password\":\"password123\"}'\ncurl -s -c jar -X POST localhost:3000/login -H 'Content-Type: application/json' -d '{\"email\":\"me@study.local\",\"password\":\"password123\"}'\n\ncurl -s -i -X POST localhost:3000/orders -H 'Content-Type: application/json' -d '{\"productId\":1,\"quantity\":1}' | head -1   # 쿠키 없음 → 401\ncurl -s -b jar -X POST localhost:3000/orders -H 'Content-Type: application/json' -d 'not json'                              # 400\ncurl -s -b jar -X POST localhost:3000/orders -H 'Content-Type: application/json' -d '{\"productId\":1,\"quantity\":0}'           # 422\ncurl -s -b jar -X POST localhost:3000/orders -H 'Content-Type: application/json' -d '{\"productId\":99999,\"quantity\":1}'       # 404\ncurl -s -b jar -X DELETE localhost:3000/orders                                                                                 # 405\ncurl -s -b jar -X POST localhost:3000/orders -H 'Content-Type: application/json' -d '{\"productId\":1,\"quantity\":1}'           # 201",
+      "notes": [
+        "jar 파일에는 세션 쿠키(sid)가 저장됩니다. -c는 저장, -b는 보내기입니다. 쿠키와 세션은 9주차에 자세히 봅니다.",
+        "모든 오류 응답에 error.code와 requestId가 있는지, 201 응답에 생성된 주문(id, total_price)이 오는지 확인합니다."
+      ],
+      "expected": "401, 400, 422, 404, 405, 201 순서. 모든 오류 본문이 {\"error\":{\"code\",\"message\",\"requestId\"}} 모양.",
+      "trouble": "signup이 409(email_taken)면 이미 가입된 것이니 그대로 login부터 진행합니다. Windows PowerShell에서는 작은따옴표 JSON이 깨질 수 있으니 Git Bash나 WSL을 권장합니다."
+    },
+    {
+      "title": "목록 API: offset보다 cursor",
+      "lead": "‘다음 페이지’를 페이지 번호가 아니라 ‘마지막으로 본 항목 다음부터’로 요청합니다.",
+      "table": {
+        "headers": [
+          "",
+          "offset (?page=3)",
+          "cursor (?cursor=…)"
+        ],
+        "rows": [
+          [
+            "쿼리",
+            "OFFSET 40 LIMIT 20",
+            "WHERE id > 마지막id LIMIT 20"
+          ],
+          [
+            "뒤 페이지 속도",
+            "앞의 행을 모두 세고 버려서 느려짐",
+            "인덱스로 바로 찾아 일정함"
+          ],
+          [
+            "중간에 새 항목이 들어오면",
+            "중복·누락 발생",
+            "영향 없음"
+          ],
+          [
+            "임의 페이지 이동",
+            "가능",
+            "어려움 (무한 스크롤에 적합)"
+          ]
+        ]
+      },
+      "code": "curl -s 'localhost:3000/products?limit=3'\n# → { items: [1,2,3], nextCursor: \"3\" }\ncurl -s 'localhost:3000/products?limit=3&cursor=3'\n# → { items: [4,5,6], nextCursor: \"6\" }",
+      "notes": [
+        "GET /orders는 정렬 기준이 (created_at, id)라서 cursor에 두 값을 묶어 base64url로 인코딩했습니다. FE는 cursor 내용을 해석하지 말고 그대로 다시 보내기만 해야 합니다. 그래야 서버가 형식을 바꿀 수 있습니다.",
+        "limit에도 최대값(100)을 둡니다. limit=1000000 요청 하나로 DB와 메모리를 괴롭힐 수 있기 때문입니다."
+      ]
+    },
+    {
+      "title": "멱등 키: 같은 주문을 두 번 만들지 않기",
+      "lead": "타임아웃 뒤 재시도, 더블 클릭, 앱 재전송 때문에 같은 POST가 두 번 올 수 있습니다.",
+      "flow": [
+        "FE: 주문 버튼 → 키 생성 (UUID)",
+        "POST /orders + Idempotency-Key",
+        "응답이 사라짐 (타임아웃)",
+        "같은 키로 재시도",
+        "서버: 기존 주문 그대로 반환"
+      ],
+      "code": "KEY=$(uuidgen)\ncurl -s -b jar -X POST localhost:3000/orders -H 'Content-Type: application/json' -H \"Idempotency-Key: $KEY\" -d '{\"productId\":2,\"quantity\":1}'\ncurl -s -i -b jar -X POST localhost:3000/orders -H 'Content-Type: application/json' -H \"Idempotency-Key: $KEY\" -d '{\"productId\":2,\"quantity\":1}' | grep -iE 'HTTP/|idempotent'",
+      "notes": [
+        "키는 FE가 ‘사용자의 의도 한 번’마다 하나 만듭니다. 버튼을 누를 때 만들고, 재시도할 때는 같은 키를 씁니다. 사용자가 일부러 다시 주문하면 새 키를 만듭니다.",
+        "두 번째 응답의 id가 첫 번째와 같고 Idempotent-Replayed: true 헤더가 붙는지 확인하세요. 재고도 한 번만 줄어듭니다.",
+        "서버 쪽 구현은 ‘먼저 조회 → 없으면 생성’만으로는 부족합니다. 두 요청이 동시에 오면 둘 다 ‘없음’을 볼 수 있기 때문입니다. 그래서 DB의 UNIQUE 제약을 최종 방어선으로 둡니다(8·10주차)."
+      ],
+      "file": "app/src/app.ts"
+    },
+    {
+      "title": "API는 FE와의 계약입니다",
+      "lead": "배포 순서와 상관없이 깨지지 않게 바꾸는 방법을 정해 둡니다.",
+      "table": {
+        "headers": [
+          "변경",
+          "기존 FE에 안전한가"
+        ],
+        "rows": [
+          [
+            "응답에 필드 추가",
+            "안전 (FE가 모르는 필드는 무시)"
+          ],
+          [
+            "선택 입력 필드 추가",
+            "안전"
+          ],
+          [
+            "필드 이름 변경·삭제, 타입 변경",
+            "깨짐 → 새 필드 추가 → FE 전환 → 나중에 삭제"
+          ],
+          [
+            "필수 입력 필드 추가",
+            "깨짐 → 기본값을 두거나 새 버전"
+          ],
+          [
+            "에러 code 문자열 변경",
+            "깨짐 (FE 분기가 바뀜)"
+          ]
+        ]
+      },
+      "notes": [
+        "K8s 과정 9주차에서 본 것처럼 배포 중에는 구버전·신버전 FE와 API가 섞여 동작합니다. ‘추가 → 전환 → 삭제’ 순서로 바꾸면 어느 조합에서도 깨지지 않습니다.",
+        "OpenAPI 문서로 계약을 적어 두면 FE 타입을 자동 생성하고, 계약과 실제 응답이 다른지 테스트로 확인할 수 있습니다. URL 버전(/v1)은 큰 변경을 위한 마지막 수단으로 아껴 씁니다."
+      ]
+    },
+    {
+      "title": "결제 POST 요청이 타임아웃으로 실패했습니다. FE가 같은 요청을 자동으로 한 번 더 보내도 될까요?",
+      "lead": "먼저 자신의 말로 답하고, 해설을 열어 비교해 보세요.",
+      "kind": "CHECK YOUR UNDERSTANDING",
+      "answer": "멱등 키가 없다면 안 됩니다. 타임아웃은 ‘서버가 처리하지 않았다’가 아니라 ‘결과를 모른다’는 뜻이라, 실제로는 결제가 이미 끝났을 수 있습니다. 같은 Idempotency-Key를 붙여 보내고 서버가 키로 중복을 막는 경우에만 안전하게 재시도할 수 있습니다.",
+      "notes": []
+    }
+  ]
+}

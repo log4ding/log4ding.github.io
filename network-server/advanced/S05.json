@@ -1,0 +1,172 @@
+{
+  "id": "S05",
+  "short": "리눅스 · OS 기초",
+  "title": "컨테이너 안에서 무슨 일이 일어나나",
+  "description": "프로세스와 시그널, 파일 디스크립터, 포트와 소켓 확인, 메모리·CPU 지표, 컨테이너 디버깅 명령을 익힙니다.",
+  "type": "심화 · 실습",
+  "part": "심화",
+  "sources": [
+    [
+      "Linux man pages · signal(7)",
+      "https://man7.org/linux/man-pages/man7/signal.7.html"
+    ],
+    [
+      "Linux man pages · ss(8)",
+      "https://man7.org/linux/man-pages/man8/ss.8.html"
+    ],
+    [
+      "Docker · docker exec",
+      "https://docs.docker.com/reference/cli/docker/container/exec/"
+    ],
+    [
+      "Kubernetes · Debug Running Pods",
+      "https://kubernetes.io/docs/tasks/debug/debug-application/debug-running-pod/"
+    ]
+  ],
+  "slides": [
+    {
+      "title": "왜 리눅스를 알아야 하나요?",
+      "lead": "서버와 컨테이너는 거의 리눅스에서 돌아갑니다. 장애가 나면 결국 셸에서 확인합니다.",
+      "table": {
+        "headers": [
+          "상황",
+          "필요한 지식"
+        ],
+        "rows": [
+          [
+            "Pod가 종료되는데 요청이 끊김",
+            "시그널 (SIGTERM, SIGKILL), PID 1"
+          ],
+          [
+            "EADDRINUSE, connection refused",
+            "포트·소켓 상태 확인"
+          ],
+          [
+            "EMFILE: too many open files",
+            "파일 디스크립터 한도"
+          ],
+          [
+            "OOMKilled, 느려짐",
+            "메모리·CPU 지표 읽기"
+          ],
+          [
+            "컨테이너 안에서 ‘되는지’ 확인",
+            "exec, 네트워크 도구"
+          ]
+        ]
+      },
+      "notes": [
+        "이 장의 명령은 macOS 터미널에서도 대부분 비슷하게 동작하지만, 결과 형식이 다를 수 있습니다. 컨테이너 안(리눅스)에서 실행해 보는 것을 권장합니다: docker compose exec db sh."
+      ]
+    },
+    {
+      "title": "프로세스와 시그널",
+      "lead": "‘종료해 주세요’(SIGTERM)와 ‘즉시 죽어’(SIGKILL)는 다릅니다. 앱은 SIGTERM만 처리할 수 있습니다.",
+      "table": {
+        "headers": [
+          "시그널",
+          "언제",
+          "앱이 처리할 수 있나"
+        ],
+        "rows": [
+          [
+            "SIGINT (2)",
+            "터미널에서 Ctrl+C",
+            "예"
+          ],
+          [
+            "SIGTERM (15)",
+            "docker stop, K8s Pod 종료",
+            "예 → 우아한 종료 (12주차)"
+          ],
+          [
+            "SIGKILL (9)",
+            "유예 시간 초과, kill -9, OOM",
+            "아니요 (즉시 종료)"
+          ]
+        ]
+      },
+      "code": "ps aux | grep -E 'node|PID' | grep -v grep     # 프로세스 목록\nkill -TERM <PID>                               # 정중하게 종료 요청\nkill -9 <PID>                                  # 강제 종료 (정리 코드 실행 안 됨)",
+      "notes": [
+        "컨테이너에서 CMD를 [\"npm\", \"start\"]로 두면 PID 1이 npm이 되고, npm이 SIGTERM을 node에 제대로 전달하지 못하는 경우가 있습니다. 실습 Dockerfile이 CMD [\"node\", ...]로 node를 직접 실행하는 이유입니다.",
+        "셸 형식 CMD(CMD node server.js)도 sh가 PID 1이 되어 같은 문제가 생길 수 있습니다. JSON 배열 형식을 씁니다. 필요하면 tini 같은 작은 init이나 docker run --init을 씁니다."
+      ]
+    },
+    {
+      "title": "실습: 포트와 연결 상태 보기",
+      "lead": "누가 어떤 포트를 듣고 있는지, 어떤 연결이 열려 있는지 확인합니다. 1·2주차 실습을 OS 쪽에서 다시 봅니다.",
+      "kind": "LAB",
+      "code": "# labs/net: node bind.mjs 실행 후\n# macOS\nlsof -nP -iTCP -sTCP:LISTEN | grep node\n# Linux\nss -ltnp | grep node\n\n# keep-alive 연결이 살아 있는 동안 연결 상태 (keepalive.mjs :4100)\nnode keepalive.mjs &\ncurl -s localhost:4100 localhost:4100 > /dev/null\nlsof -nP -iTCP:4100            # ESTABLISHED / TIME_WAIT 확인 (Linux: ss -tan | grep 4100)",
+      "file": "net/bind.mjs",
+      "notes": [
+        "LISTEN 줄에서 127.0.0.1:4001과 *:4002(또는 0.0.0.0:4002)의 차이를 확인하세요. 1주차의 ‘컨테이너 밖에서 접속이 안 되는 이유’를 OS가 보여 주는 방식입니다.",
+        "TIME_WAIT는 먼저 연결을 끊은 쪽에 잠깐 남는 정상 상태입니다. 연결을 매번 새로 맺는 클라이언트(keep-alive 없음)가 많으면 수천 개씩 쌓여 포트가 부족해질 수 있습니다(2주차).",
+        "EADDRINUSE가 나면 lsof -nP -iTCP:3000 -sTCP:LISTEN으로 그 포트를 쓰는 프로세스를 찾습니다."
+      ],
+      "expected": "bind.mjs의 두 포트가 서로 다른 주소로 LISTEN. curl 직후 4100 포트에 연결 상태가 보입니다.",
+      "trouble": "lsof 결과가 없으면 sudo가 필요할 수 있습니다. 프로세스는 jobs와 kill %1로 정리합니다."
+    },
+    {
+      "title": "모든 것은 파일 디스크립터",
+      "lead": "열린 파일, 소켓(연결), 파이프는 모두 프로세스의 번호표(fd)를 하나씩 씁니다. 한도가 있습니다.",
+      "code": "ulimit -n                         # 프로세스당 열 수 있는 fd 한도\nlsof -p <PID> | wc -l              # 지금 열린 fd 수\nls /proc/<PID>/fd | wc -l          # (Linux) 같은 정보",
+      "notes": [
+        "연결 하나가 fd 하나입니다. 동시 연결이 수천 개인 서버는 fd 한도에 걸려 EMFILE 오류를 낼 수 있습니다. 컨테이너 런타임이 정한 한도를 확인합니다.",
+        "fd가 시간이 지날수록 계속 늘어난다면 닫지 않은 파일·소켓이 있는 것입니다. S01의 메모리 누수와 같은 방식으로 추세를 봅니다."
+      ]
+    },
+    {
+      "title": "메모리와 CPU 지표 읽기",
+      "lead": "‘메모리 사용량’이라는 말에도 여러 숫자가 있습니다.",
+      "table": {
+        "headers": [
+          "지표",
+          "뜻"
+        ],
+        "rows": [
+          [
+            "RSS",
+            "프로세스가 실제로 점유한 물리 메모리. K8s 메모리 limit과 비교할 값에 가까움"
+          ],
+          [
+            "heapUsed / heapTotal",
+            "V8 JS 힙. Buffer 등은 여기에 안 잡힘"
+          ],
+          [
+            "load average",
+            "실행 대기 중인 작업 수의 평균. 코어 수보다 크면 CPU가 밀림"
+          ],
+          [
+            "CPU throttling",
+            "컨테이너 CPU limit 초과로 강제로 쉬는 시간"
+          ]
+        ]
+      },
+      "code": "docker stats --no-stream                 # 컨테이너별 CPU·메모리\nnode -e \"console.log(process.memoryUsage())\"\nkubectl top pod -n orders                # (metrics-server 필요)",
+      "notes": [
+        "Node는 컨테이너 메모리 limit을 보고 힙 한도를 정하지만, 버전과 환경에 따라 다를 수 있습니다. 힙은 여유가 있는데 OOMKilled라면 Buffer·네이티브 메모리를 의심합니다.",
+        "CPU limit이 0.5코어인 컨테이너는 100ms 중 50ms만 쓸 수 있습니다. 13주차의 /debug/block 같은 동기 작업은 throttling으로 훨씬 더 느려집니다. K8s 과정 심화 A07을 함께 보세요."
+      ]
+    },
+    {
+      "title": "실습: 컨테이너 안에서 디버깅하기",
+      "lead": "컨테이너 안에 들어가 ‘여기서는 무엇이 보이는가’를 확인합니다. 안과 밖의 localhost가 다르다는 것을 다시 봅니다.",
+      "kind": "LAB",
+      "code": "# labs/app\ndocker compose exec db sh\n  ps aux                         # PID 1이 무엇인지\n  cat /etc/resolv.conf           # 이 컨테이너가 쓰는 DNS\n  getent hosts redis             # compose 서비스 이름 → IP (3주차 DNS)\n  exit\n\ndocker compose exec redis redis-cli INFO clients | head -5\ndocker compose logs --tail=20 db",
+      "file": "app/compose.yaml",
+      "notes": [
+        "db 컨테이너에서 redis라는 이름이 IP로 풀리는 것은 Docker가 제공하는 내부 DNS 덕분입니다. K8s에서는 CoreDNS가 Service 이름을 같은 방식으로 풀어 줍니다.",
+        "운영 이미지에는 디버깅 도구가 없는 경우가 많습니다(distroless, alpine). K8s에서는 kubectl debug로 도구가 있는 임시 컨테이너를 같은 Pod에 붙여 확인합니다."
+      ],
+      "expected": "ps에서 PID 1이 postgres, getent에서 redis 서비스의 내부 IP, INFO clients에서 connected_clients 수.",
+      "trouble": "getent가 없다는 오류가 나면 nslookup redis 또는 ping -c1 redis로 대신합니다."
+    },
+    {
+      "title": "Node 컨테이너를 CMD [\"npm\", \"start\"]로 실행했더니, 배포할 때마다 종료 로그(shutdown_done) 없이 30초 뒤에 강제 종료됩니다. 원인은?",
+      "lead": "먼저 자신의 말로 답하고, 해설을 열어 비교해 보세요.",
+      "kind": "CHECK YOUR UNDERSTANDING",
+      "answer": "PID 1이 npm이고, npm이 SIGTERM을 node 프로세스에 전달하지 않거나 늦게 전달해 앱의 우아한 종료 코드가 실행되지 않습니다. 결국 terminationGracePeriodSeconds(기본 30초)가 지나 SIGKILL로 죽습니다. CMD [\"node\", ...]로 node를 직접 PID 1로 실행하거나 --init/tini를 써서 시그널이 앱에 전달되게 합니다.",
+      "notes": []
+    }
+  ]
+}
